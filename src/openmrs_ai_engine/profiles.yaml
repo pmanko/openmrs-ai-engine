@@ -1,0 +1,53 @@
+default_mode: quick
+
+models:
+  gemma-4-12b:
+    ollama: gemma4:12b
+    llamacpp: gemma-4-12b
+    openrouter: google/gemma-4-12b-it
+    grata: google/gemma-4-12b-it
+    context_window: 32768
+  gemma-4-26b:
+    ollama: gemma4:26b
+    llamacpp: gemma-4-26b
+    openrouter: google/gemma-4-26b-a4b-it
+    grata: google/gemma-4-26b-a4b-it
+    context_window: 32768
+  gemma-4-e4b:
+    ollama: gemma4:e4b
+    llamacpp: gemma-4-e4b
+    openrouter: google/gemma-4-e4b-it
+    grata: google/gemma-4-e4b-it
+    context_window: 32768
+  qwen-3.5-9b:
+    ollama: qwen3.5:9b
+    llamacpp: qwen-3.5-9b
+    openrouter: qwen/qwen3.5-9b
+    grata: qwen/qwen3.5-9b
+    context_window: 32768
+
+execution_modes:
+  quick:
+    staged: true
+    indepth_default: false
+    review_pass: false
+    temporal_check: deterministic
+    description: Single-call clinical answer synthesis with deterministic temporal and citation verification.
+  standard:
+    staged: true
+    indepth_default: true
+    review_pass: false
+    temporal_check: deterministic
+    description: Direct answer synthesis followed by optional In-Depth clinical summary.
+  fast_checked:
+    staged: true
+    indepth_default: false
+    review_pass: true
+    temporal_check: deterministic
+    description: Direct answer synthesis with citation-grounding review pass.
+  verified:
+    staged: true
+    indepth_default: true
+    review_pass: true
+    temporal_check: deterministic
+    description: Grounding-reviewed answer synthesis plus In-Depth clinical summary.

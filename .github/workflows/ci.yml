@@ -1,0 +1,29 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: openmrs-ai-engine-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit-and-boundaries:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify pure-stdlib openmrs_ai_core import (python -S boundary gate)
+        run: |
+          PYTHONPATH=src python -S -c "import sys, openmrs_ai_core; assert 'site' not in sys.modules and 'openmrs_ai_extensions' not in sys.modules and 'openmrs_ai_engine' not in sys.modules; print(openmrs_ai_core.__version__)"
+      - name: Install package + test dependencies
+        run: pip install -e ".[dev]"
+      - name: Verify default runtime never imports openmrs_ai_extensions
+        run: |
+          python -c "import sys; from openmrs_ai_engine.app import create_app; create_app(); assert 'openmrs_ai_extensions' not in sys.modules"
+      - name: Run unit, hexagonal boundary, extensions, and wire-contract suites
+        run: pytest -q

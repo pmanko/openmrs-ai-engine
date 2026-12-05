@@ -1,0 +1,63 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "openmrs-ai-engine"
+version = "0.1.0"
+description = "Standalone OpenAI-compatible clinical reasoning, QueryStore context assembly, and medication-safety engine for OpenMRS ChartSearchAI"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MPL-2.0" }
+authors = [
+  { name = "OpenMRS ChartSearchAI Contributors" }
+]
+dependencies = [
+  "fastapi>=0.115.0,<1.0.0",
+  "uvicorn>=0.30.0,<1.0.0",
+  "httpx>=0.27.0,<1.0.0",
+  "pydantic>=2.0.0,<3.0.0",
+  "pyyaml>=6.0,<7.0",
+  "rfc8785>=0.1.4,<0.2",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0.0",
+  "pytest-asyncio>=0.23.0",
+]
+
+[project.scripts]
+openmrs-ai-engine = "openmrs_ai_engine.app:main"
+openmrs-ai-export-chart = "openmrs_ai_devtools.querystore_export:main"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = [
+  "openmrs_ai_core*",
+  "openmrs_ai_engine*",
+  "openmrs_ai_extensions*",
+  "openmrs_ai_devtools*",
+]
+
+[tool.setuptools.package-data]
+openmrs_ai_engine = [
+  "prompts/*.txt",
+  "profiles.yaml",
+]
+openmrs_ai_extensions = [
+  "who_smart_hiv_kb/assets/*.jsonl",
+  "terminology_kb/assets/*.gz",
+  "terminology_kb/assets/*.json",
+  "drug_safety_packs/assets/*.gz",
+  "drug_safety_packs/assets/*.json",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
