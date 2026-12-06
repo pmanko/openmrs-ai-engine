@@ -19,6 +19,8 @@ dependencies = [
   "pydantic>=2.0.0,<3.0.0",
   "pyyaml>=6.0,<7.0",
   "rfc8785>=0.1.4,<0.2",
+  "tiktoken>=0.7.0,<1.0.0",
+  "tokenizers>=0.19.0,<1.0.0",
 ]
 
 [project.optional-dependencies]
@@ -45,6 +47,7 @@ include = [
 
 [tool.setuptools.package-data]
 openmrs_ai_engine = [
+  "assets/*.gz",
   "prompts/*.txt",
   "profiles.yaml",
 ]

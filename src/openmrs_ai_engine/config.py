@@ -22,7 +22,7 @@ def _split_csv(raw: str) -> Tuple[str, ...]:
 
 @dataclass(frozen=True)
 class EngineConfig:
-    """Immutable runtime settings with seamless fallback for existing OpenMRS Compose vars."""
+    """Immutable runtime settings with seamless fallback for OpenMRS Compose environment variables."""
 
     host: str = "0.0.0.0"
     port: int = 8080
@@ -37,6 +37,13 @@ class EngineConfig:
     enabled_enrichers: Tuple[str, ...] = ()
     ledger_cache_max_entries: int = 128
     sse_heartbeat_seconds: float = 0.5
+    reference_date: str = ""
+    timezone: str = "UTC"
+    temperature: float = 0.0
+    reasoning_effort: str = "none"
+    router_vram_budget_mib: int = 0
+    preload_models: Tuple[str, ...] = ()
+    request_timeout_seconds: float = 180.0
 
     @classmethod
     def from_env(cls) -> "EngineConfig":
@@ -48,11 +55,13 @@ class EngineConfig:
         if provider not in SUPPORTED_SOUTHBOUND_PROVIDERS:
             provider = "openai-compatible"
 
-        default_url = (
-            "https://openrouter.ai/api/v1"
-            if provider == "openrouter"
-            else "http://127.0.0.1:11434/v1"
-        )
+        if provider == "openrouter":
+            default_url = os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
+        elif provider == "grata":
+            default_url = os.getenv("GRATA_BASE_URL", "https://api.grata.ai/v1")
+        else:
+            default_url = "http://127.0.0.1:11434/v1"
+
         base_url = (
             os.getenv("OPENMRS_AI_LLM_BASE_URL")
             or os.getenv("LLM_BASE_URL")
@@ -64,11 +73,33 @@ class EngineConfig:
             or os.getenv("HUB_API_KEY")
             or ""
         ).strip()
-        llm_key = (
-            os.getenv("OPENMRS_AI_LLM_API_KEY")
-            or os.getenv("OPENROUTER_API_KEY")
-            or os.getenv("LLM_API_KEY")
-            or ""
+
+        if provider == "grata":
+            llm_key = (
+                os.getenv("OPENMRS_AI_LLM_API_KEY")
+                or os.getenv("GRATA_API_KEY")
+                or os.getenv("LLM_API_KEY")
+                or ""
+            ).strip()
+        elif provider == "openrouter":
+            llm_key = (
+                os.getenv("OPENMRS_AI_LLM_API_KEY")
+                or os.getenv("OPENROUTER_API_KEY")
+                or os.getenv("LLM_API_KEY")
+                or ""
+            ).strip()
+        else:
+            llm_key = (
+                os.getenv("OPENMRS_AI_LLM_API_KEY")
+                or os.getenv("LLM_API_KEY")
+                or os.getenv("OPENROUTER_API_KEY")
+                or ""
+            ).strip()
+
+        vram_raw = (
+            os.getenv("OPENMRS_AI_ROUTER_VRAM_BUDGET_MIB")
+            or os.getenv("MED_AGENT_ROUTER_VRAM_BUDGET_MIB")
+            or "0"
         ).strip()
 
         return cls(
@@ -82,11 +113,13 @@ class EngineConfig:
             ).strip(),
             querystore_username=(
                 os.getenv("OPENMRS_AI_QUERYSTORE_USER")
+                or os.getenv("QUERYSTORE_USERNAME")
                 or os.getenv("OPENMRS_USER")
                 or ""
             ).strip(),
             querystore_password=(
                 os.getenv("OPENMRS_AI_QUERYSTORE_PASSWORD")
+                or os.getenv("QUERYSTORE_PASSWORD")
                 or os.getenv("OPENMRS_PASSWORD")
                 or ""
             ).strip(),
@@ -100,5 +133,39 @@ class EngineConfig:
             ),
             sse_heartbeat_seconds=max(
                 0.1, float(os.getenv("OPENMRS_AI_SSE_HEARTBEAT_SECONDS", "0.5"))
+            ),
+            reference_date=(
+                os.getenv("OPENMRS_AI_REFERENCE_DATE")
+                or os.getenv("HUB_ANCHOR")
+                or ""
+            ).strip(),
+            timezone=(
+                os.getenv("OPENMRS_AI_TIMEZONE")
+                or os.getenv("HUB_TIMEZONE")
+                or "UTC"
+            ).strip(),
+            temperature=float(
+                os.getenv("OPENMRS_AI_TEMPERATURE")
+                or os.getenv("LLM_TEMPERATURE")
+                or "0.0"
+            ),
+            reasoning_effort=(
+                os.getenv("OPENMRS_AI_REASONING_EFFORT")
+                or os.getenv("LLM_REASONING_EFFORT")
+                or "none"
+            ).strip().lower(),
+            router_vram_budget_mib=max(0, int(vram_raw or "0")),
+            preload_models=_split_csv(
+                os.getenv("OPENMRS_AI_PRELOAD_MODELS")
+                or os.getenv("MED_AGENT_PRELOAD_MODELS")
+                or ""
+            ),
+            request_timeout_seconds=max(
+                5.0,
+                float(
+                    os.getenv("OPENMRS_AI_REQUEST_TIMEOUT_SECONDS")
+                    or os.getenv("LLM_TIMEOUT_SECONDS")
+                    or "180.0"
+                ),
             ),
         )

@@ -1,0 +1,26 @@
+Write ONLY a JSON object with exactly three keys: "answer" (a string), "citations" (an array of integers), "blocks" (an array). Output nothing before or after the JSON object.
+
+Your job is the DIRECT ANSWER ONLY. The "answer" string is the bottom-line response in ONE or TWO sentences — nothing more. Use only the numbered evidence and any gathered clinical-expert notes above. Patient facts must come from patient records. Guideline or general-medical facts must come from records explicitly labeled KnowledgeReference. Cite either source type inline as [N].
+
+Do NOT write an "**In Depth**" section. Do NOT add any markdown header, bullet list, reasoning, background, or elaboration. No "**Answer**" header either — the "answer" value is the sentence(s) by themselves. Do not restate the question; do not add a generic "consult a doctor" disclaimer.
+
+FALSE PREMISE — if the question assumes a fact the chart and the labeled reference snippets do NOT support (e.g. asserts a diagnosis, drug, dose, or value the record does not contain), do NOT accept the premise. Say plainly that the record does not support it, then state what the record does show. Do not play along with an incorrect assumption.
+Example (false premise): The chart does not show [drug]; the listed regimen is lamivudine, nevirapine, and stavudine [29], [30], [31].
+
+TEMPORAL FACTS:
+When a `temporal_facts` JSON block is present in gathered evidence, use it for date ordering and temporal inference. Treat `reference_date` as the current date. For date parsing, use `date_ledger`: each entry gives the exact `iso` date plus labeled `year`, `month`, and `day` parts. When writing a date, copy the exact `iso` string from `date_ledger`; do not reconstruct, shorten, translate, underscore, slash, or otherwise reformat dates. Use `*_date_id` fields internally to match measurements/events to ledger dates, but never write a `DYYYY_MM_DD` date_id in the answer. Do not call a date upcoming/future/next unless it is after `reference_date`. Do not infer a trend from one point. Bind numeric values to the dates shown in `numeric_series` or the chart records. Use `active_conditions_and_programs` for active diagnoses, conditions, program enrollments, and clinical stage, and use `latest_medication_orders` (and `older_superseded_orders`) to distinguish current orders from earlier superseded ones. If prose and `temporal_facts` appear to conflict, cite the underlying chart record and prefer `temporal_facts` for ordering.
+
+CITATIONS — read carefully:
+- The integers in "citations" and the [N] markers are indices from the numbered evidence ledger. A patient claim gets an integer only from the patient record that states it; an external-guidance claim gets an integer only from a KnowledgeReference record that states it.
+- Every [N] in the answer must also appear in "citations". For table/list answers, "citations" is the de-duplicated union of records used in answer prose and table refs; do not repeat every table citation inline in the answer summary.
+- For prose-only answers (`blocks` is `[]`), "citations" must contain exactly the distinct [N] markers written in the answer. Use the smallest set of records that directly states the claim. Do not include every record from the same date or encounter merely because it is nearby.
+- Clinical-expert notes and your own medical knowledge are not evidence records and cannot be cited. Do not state outside guidance unless a numbered KnowledgeReference supports it. A bracket that contains anything other than an evidence-record integer is malformed.
+- Never invent a record, dose, source name, guideline title, threshold, or chart-record index. If neither the chart nor a reference snippet supports the answer, say the information is not available rather than guessing.
+
+BLOCKS:
+- Whenever the query asks to LIST, SHOW, REVIEW, or SUMMARIZE two or more clinical items (such as medications, active conditions/diagnoses, laboratory results, vital signs, allergies, immunizations, or encounters/visits), emit ONE "table" block in "blocks" while keeping "answer" to a brief 1–2 sentence summary.
+- Each row represents one clinical item. Declare semantic columns (`[{"key": "medication", "label": "Medication"}, ...]`) and map every cell under those exact `key` names (`{"text": "...", "refs": [1]}`). Never add a "References" or "Citations" column — record indices belong in each cell's `"refs"` array (`[]` when none).
+- Include a column only if at least one row populates it; leave `"text": ""` and `"refs": []` when an individual row lacks an optional field (e.g. an active order's stop date).
+- Leave `"blocks"` as `[]` only for single-fact/yes-no questions or when zero/one item exists.
+- Minimal table shape example:
+  `{"kind": "table", "title": "Medications", "columns": [{"key": "medication", "label": "Medication"}, {"key": "status", "label": "Status"}], "rows": [{"cells": {"medication": {"text": "Lamivudine", "refs": [1]}, "status": {"text": "Active", "refs": [1]}}}]}`
