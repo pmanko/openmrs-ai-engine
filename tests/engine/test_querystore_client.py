@@ -150,11 +150,12 @@ def test_fetch_patient_ledger_rejects_duplicate_and_truncated_responses() -> Non
         asyncio.run(dup_client.fetch_patient_ledger("p-dup"))
 
     def trunc_handler(request: httpx.Request) -> httpx.Response:
+        start = int(request.url.params.get("startIndex", "0"))
         return httpx.Response(
             200,
             headers={"ETag": '"s2"'},
             json={
-                "results": [_rec("u1")],
+                "results": [_rec("u1")] if start == 0 else [],
                 "totalCount": 3,
                 "chartTruncated": False,
                 "projectionComplete": True,

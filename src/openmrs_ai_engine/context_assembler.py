@@ -14,6 +14,7 @@ from .profiles import CompiledExecutionPlan
 from .prompt_loader import load_prompt
 from .querystore_client import QueryStoreClient
 from .southbound import SouthboundModelAdapter
+from .tokenizers import get_exact_token_counter, infer_tokenizer_family
 
 
 @dataclass
@@ -132,20 +133,32 @@ async def assemble_turn_context(
     enricher_blocks: List[str] = []
     knowledge_lines: List[str] = []
     next_idx = len(mappings) + 1
+    citation_map = {str(m["index"]): m for m in mappings}
+    tok_counter = get_exact_token_counter(infer_tokenizer_family(plan.resolved_backend_model))
     enrichment_input = EnrichmentInput(
         patient_uuid=patient_uuid,
         question=question,
         records=tuple(selected_records),
-        reference_date=effective_ref_date or None,
+        citation_map=citation_map,
+        conversation=tuple(
+            {"role": str(m.get("role") or ""), "content": str(m.get("content") or "")}
+            for m in raw_messages
+        ),
+        max_tokens=max(512, plan.context_window // 4),
+        token_counter=tok_counter,
     )
     for enricher in enabled_enrichers:
         out = enricher.enrich(enrichment_input)
         if out is None:
             continue
-        for blk in out.prompt_blocks:
-            if blk and blk.strip():
-                enricher_blocks.append(blk.strip())
-        for item in out.citation_items:
+        if out.prompt_block and out.prompt_block.strip():
+            block_text = (
+                f"{out.heading}:\n{out.prompt_block.strip()}"
+                if out.heading and out.heading.strip()
+                else out.prompt_block.strip()
+            )
+            enricher_blocks.append(block_text)
+        for item in out.new_references:
             ref_idx = next_idx
             next_idx += 1
             title = str(item.get("title") or "").strip()
