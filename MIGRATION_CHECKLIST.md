@@ -33,4 +33,4 @@ layout (`openmrs_ai_core`, `openmrs_ai_engine`, `openmrs_ai_extensions`, `openmr
 
 ### 2.4 `src/openmrs_ai_devtools/` & Compose Cutover
 - [x] Port full `querystore_export.py` CLI for offline chart fixture capture.
-- [ ] Switch `CHARTSEARCH_HUB_ENDPOINT_URL=http://openmrs-ai-engine:8080/v1/chat/completions` in `openmrs-contrib-ansible-docker-compose` (`files/emr-3-ai-hub/`) and verify live OpenMRS 3 browser + evaluation smoke suite.
+- [x] Switch `CHARTSEARCH_HUB_ENDPOINT_URL=http://openmrs-ai-engine:8080/v1/chat/completions` in `openmrs-contrib-ansible-docker-compose` (`files/emr-3-ai-hub/`) and verify live OpenMRS 3 browser + evaluation smoke suite.

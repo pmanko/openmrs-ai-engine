@@ -263,8 +263,22 @@ class WhoSmartHivGuidelineEnricher:
         for hit in hits:
             candidate_line = f"- {hit['title']} ({hit['source']}): {hit['text']}"
             candidate_block = "\n".join([*lines, candidate_line])
-            if lines and inp.token_counter(candidate_block) > inp.max_tokens:
-                break
+            if inp.token_counter(candidate_block) > inp.max_tokens:
+                if lines:
+                    break
+                # First hit alone exceeds max_tokens: try word-trimmed snippet before skipping
+                words = hit["text"].split()
+                fitted_line = ""
+                for keep in range(len(words) - 1, 3, -4):
+                    snippet = " ".join(words[:keep]) + "..."
+                    try_line = f"- {hit['title']} ({hit['source']}): {snippet}"
+                    if inp.token_counter(try_line) <= inp.max_tokens:
+                        fitted_line = try_line
+                        hit = {**hit, "text": snippet}
+                        break
+                if not fitted_line:
+                    continue
+                candidate_line = fitted_line
             selected_hits.append(hit)
             lines.append(candidate_line)
 
