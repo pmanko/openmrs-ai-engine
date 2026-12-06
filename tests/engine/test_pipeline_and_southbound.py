@@ -219,3 +219,185 @@ def test_streaming_pipeline_decodes_json_deltas_resolves_refs_and_runs_temporal_
         assert ns.status_code == 200
         payload = json.loads(ns.json()["choices"][0]["message"]["content"])
         assert "64" in payload["answer"] or "active weight" in payload["answer"]
+
+
+def test_budget_trim_rebuilds_temporal_and_kb_indices_and_verified_mode(monkeypatch) -> None:
+    from openmrs_ai_core.ports import (
+        EnrichmentDisclosure,
+        EnrichmentInput,
+        EnrichmentOutput,
+    )
+    from openmrs_ai_engine.context_assembler import assemble_turn_context
+    from openmrs_ai_engine.patient_ledger_cache import PatientLedgerCache
+    from openmrs_ai_engine.profiles import CompiledExecutionPlan, resolve_backend_model
+    from openmrs_ai_engine.querystore_client import QueryStoreClient
+
+    assert (
+        resolve_backend_model("gemma-4-12b-q4", provider="openai-compatible")
+        == "gemma-4-12b-q4"
+    )
+    assert resolve_backend_model("gemma-4-26b", provider="openai-compatible") == "gemma-26b"
+
+    class DummyKbEnricher:
+        enricher_id = "dummy_kb"
+        disclosure = EnrichmentDisclosure(
+            enricher_id="dummy_kb",
+            version="0.1.0",
+            kind="guideline_kb",
+            scope_summary="test",
+            limitations="test",
+        )
+
+        def enrich(self, inp: EnrichmentInput) -> EnrichmentOutput | None:
+            return EnrichmentOutput(
+                enricher_id="dummy_kb",
+                heading="Guidelines",
+                prompt_block="Use DTG as preferred first-line anchor.",
+                token_count=12,
+                disclosure=self.disclosure,
+                new_references=(
+                    {
+                        "sourceId": "who-dtg-1",
+                        "title": "WHO DTG Anchor",
+                        "text": "Dolutegravir is preferred in first-line ART.",
+                    },
+                ),
+            )
+
+    async def _run_trim() -> None:
+        cfg = EngineConfig(southbound_provider="openrouter", llm_api_key="or-key")
+        southbound = SouthboundModelAdapter(cfg)
+
+        async def fake_count(model: str, msgs) -> int:
+            sys_txt = str(msgs[0]["content"])
+            return 2500 if "2024-01-01" in sys_txt else 400
+
+        monkeypatch.setattr(southbound, "count_chat_tokens", fake_count)
+        plan = CompiledExecutionPlan(
+            model_alias="gemma-4-12b",
+            resolved_backend_model="google/gemma-4-12b-it",
+            mode="quick",
+            staged=True,
+            indepth=False,
+            review_pass=False,
+            temporal_check="deterministic",
+            context_window=2048,
+            reserved_output_tokens=1024,
+        )
+        assembled = await assemble_turn_context(
+            patient_uuid="p-1",
+            raw_messages=[{"role": "user", "content": "What was the latest weight?"}],
+            request_context={
+                "records": [
+                    {
+                        "resourceType": "Observation",
+                        "resourceUuid": "obs-new",
+                        "date": "2026-10-15",
+                        "clinicalDate": "2026-10-15",
+                        "dateKind": "clinical_event",
+                        "text": "Finding — Weight (kg): 64 kg",
+                    },
+                    {
+                        "resourceType": "Observation",
+                        "resourceUuid": "obs-old",
+                        "date": "2024-01-01",
+                        "clinicalDate": "2024-01-01",
+                        "dateKind": "clinical_event",
+                        "text": "Finding — Weight (kg): 52 kg",
+                    },
+                ]
+            },
+            plan=plan,
+            config=cfg,
+            querystore=QueryStoreClient("http://example.org"),
+            ledger_cache=PatientLedgerCache(),
+            southbound=southbound,
+            enabled_enrichers=(DummyKbEnricher(),),
+            safety_checker=None,
+        )
+        assert assembled.excluded_record_count == 1
+        assert "2024-01-01" not in assembled.chart_text
+        assert "2024-01-01" not in assembled.compact_temporal_text
+        kb_map = [m for m in assembled.mappings if m.get("resourceType") == "KnowledgeReference"]
+        assert len(kb_map) == 1
+        assert kb_map[0]["index"] == 2
+        assert "[2] KnowledgeReference" in "\n".join(assembled.knowledge_lines)
+
+    asyncio.run(_run_trim())
+
+    # Verify verified mode: structured review flagging + indepth KnowledgeReference & claims parsing
+    cfg = EngineConfig(
+        api_key="tok",
+        southbound_provider="openrouter",
+        llm_api_key="or-key",
+        reference_date="2026-11-26",
+    )
+    app = create_app(cfg)
+    app.state.enabled_enrichers = (DummyKbEnricher(),)
+    captured_indepth_prompts: list[str] = []
+
+    async def fake_stream_chunks(*, backend_model, messages, temperature=0.0, max_tokens=None, response_format=None):
+        env = json.dumps(
+            {
+                "answer": "Most recent weight is 55 kg on 2026-10-15 [1].",
+                "citations": [1],
+                "blocks": [],
+            }
+        )
+        yield ("content", env)
+
+    async def fake_complete(*, backend_model, messages, temperature=0.0, max_tokens=None, response_format=None):
+        sys_txt = str(messages[0]["content"])
+        if "clinical reviewer" in sys_txt.lower():
+            return json.dumps(
+                {
+                    "answer_ok": False,
+                    "errors": [{"wrong": "55 kg", "chart": "Weight 64 kg on 2026-10-15 [1]"}],
+                }
+            )
+        if "in-depth elaboration" in sys_txt.lower():
+            captured_indepth_prompts.append(sys_txt)
+            return json.dumps({"claims": ["Dolutegravir is recommended per WHO guidance [2]."]})
+        return json.dumps(
+            {
+                "answer": "Most recent weight is 55 kg on 2026-10-15 [1].",
+                "citations": [1],
+                "blocks": [],
+            }
+        )
+
+    monkeypatch.setattr(app.state.southbound, "stream_chunks", fake_stream_chunks)
+    monkeypatch.setattr(app.state.southbound, "complete", fake_complete)
+
+    with TestClient(app) as client:
+        resp = client.post(
+            "/v1/chat/completions",
+            headers={"Authorization": "Bearer tok"},
+            json={
+                "model": "gemma-4-12b:verified",
+                "patient": "p-1",
+                "stream": True,
+                "context": {
+                    "records": [
+                        {
+                            "resourceType": "Observation",
+                            "resourceUuid": "obs-w1",
+                            "date": "2026-10-15",
+                            "clinicalDate": "2026-10-15",
+                            "dateKind": "clinical_event",
+                            "text": "Finding — Weight (kg): 64 kg",
+                        }
+                    ]
+                },
+                "messages": [{"role": "user", "content": "What is the weight?"}],
+            },
+        )
+        assert resp.status_code == 200
+        body = resp.text
+        assert "event: answer_validation" in body
+        assert '"status": "flagged"' in body
+        assert '"grounded": null' in body
+        assert "event: indepth_done" in body
+        assert "- Dolutegravir is recommended per WHO guidance [2]." in body
+        assert len(captured_indepth_prompts) == 1
+        assert "Reference knowledge:" in captured_indepth_prompts[0]

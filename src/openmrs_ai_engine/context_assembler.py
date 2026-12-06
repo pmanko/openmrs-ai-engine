@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from openmrs_ai_core import render_chart, resolve_ranked_hits_with_retry, temporal
@@ -31,6 +31,7 @@ class AssembledTurnContext:
     safety_status: str
     safety_wire: Dict[str, Any]
     messages: List[Dict[str, Any]]
+    knowledge_lines: List[str] = field(default_factory=list)
 
 
 def _normalize_inline_records(records: Sequence[Mapping[str, Any]]) -> List[Dict[str, Any]]:
@@ -58,6 +59,43 @@ def _extract_last_user_question(messages: Sequence[Mapping[str, Any]]) -> str:
                     str(p.get("text") or "") for p in content if isinstance(p, Mapping)
                 ).strip()
     return str(messages[-1].get("content") or "").strip() if messages else ""
+
+
+def _render_extra_references(
+    extra_ref_items: Sequence[Tuple[str, Mapping[str, Any]]],
+    start_idx: int,
+) -> Tuple[List[str], List[Dict[str, Any]]]:
+    knowledge_lines: List[str] = []
+    extra_mappings: List[Dict[str, Any]] = []
+    next_idx = start_idx
+    for default_source, item in extra_ref_items:
+        ref_idx = next_idx
+        next_idx += 1
+        title = str(item.get("title") or "").strip()
+        snippet = str(item.get("text") or "").strip()
+        url = str(item.get("url") or (item.get("provenance") or {}).get("url") or "").strip()
+        line = (
+            f"[{ref_idx}] KnowledgeReference — {title}: {snippet}"
+            if title
+            else f"[{ref_idx}] KnowledgeReference — {snippet}"
+        )
+        if url:
+            line += f" ({url})"
+        knowledge_lines.append(line)
+        extra_mappings.append(
+            {
+                "index": ref_idx,
+                "source": item.get("source") or default_source,
+                "sourceId": item.get("sourceId"),
+                "resourceType": item.get("resourceType") or "KnowledgeReference",
+                "resourceUuid": item.get("resourceUuid") or f"kb-{ref_idx}",
+                "date": item.get("date"),
+                "title": title,
+                "text": snippet,
+                "provenance": dict(item.get("provenance") or ({"url": url} if url else {})),
+            }
+        )
+    return knowledge_lines, extra_mappings
 
 
 def _build_system_prompt(
@@ -131,8 +169,7 @@ async def assemble_turn_context(
     )
 
     enricher_blocks: List[str] = []
-    knowledge_lines: List[str] = []
-    next_idx = len(mappings) + 1
+    extra_ref_items: List[Tuple[str, Mapping[str, Any]]] = []
     citation_map = {str(m["index"]): m for m in mappings}
     tok_counter = get_exact_token_counter(infer_tokenizer_family(plan.resolved_backend_model))
     enrichment_input = EnrichmentInput(
@@ -159,28 +196,7 @@ async def assemble_turn_context(
             )
             enricher_blocks.append(block_text)
         for item in out.new_references:
-            ref_idx = next_idx
-            next_idx += 1
-            title = str(item.get("title") or "").strip()
-            snippet = str(item.get("text") or "").strip()
-            url = str(item.get("url") or "").strip()
-            line = f"[{ref_idx}] KnowledgeReference — {title}: {snippet}" if title else f"[{ref_idx}] KnowledgeReference — {snippet}"
-            if url:
-                line += f" ({url})"
-            knowledge_lines.append(line)
-            mappings.append(
-                {
-                    "index": ref_idx,
-                    "source": item.get("source") or enricher.enricher_id,
-                    "sourceId": item.get("sourceId"),
-                    "resourceType": item.get("resourceType") or "KnowledgeReference",
-                    "resourceUuid": item.get("resourceUuid") or f"kb-{ref_idx}",
-                    "date": item.get("date"),
-                    "title": title,
-                    "text": snippet,
-                    "provenance": dict(item.get("provenance") or ({"url": url} if url else {})),
-                }
-            )
+            extra_ref_items.append((enricher.enricher_id, item))
 
     safety_wire: Dict[str, Any] = {
         "schema_version": "1.0",
@@ -197,6 +213,15 @@ async def assemble_turn_context(
         )
         safety_wire = outcome.to_wire_dict()
         safety_status = outcome.status
+        if outcome.prompt_facts_block and outcome.prompt_facts_block.strip():
+            enricher_blocks.append(outcome.prompt_facts_block.strip())
+        for item in outcome.drug_references:
+            extra_ref_items.append((safety_checker.checker_id, item))
+
+    knowledge_lines, extra_mappings = _render_extra_references(
+        extra_ref_items, len(mappings) + 1
+    )
+    mappings = mappings + extra_mappings
 
     convo_messages = [
         dict(m) for m in raw_messages if str(m.get("role") or "").lower() != "system"
@@ -231,24 +256,40 @@ async def assemble_turn_context(
                     selected_records = prioritized
             except Exception:
                 pass
-        # Step 2: trim oldest trailing records until prompt fits budget cleanly
-        while len(selected_records) > 1:
+        # Step 2: trim oldest trailing records until prompt fits budget cleanly, and always rebuild
+        # chart, mappings, temporal facts, knowledge indices, and messages for selected_records.
+        while True:
             trimmed_chart, trimmed_mappings = render_chart(selected_records)
+            trimmed_temporal = (
+                temporal.build_temporal_facts(trimmed_chart, effective_ref_date or None)
+                if trimmed_chart
+                else {}
+            )
+            trimmed_compact = (
+                temporal.render_temporal_facts(trimmed_temporal, profile="compact")
+                if trimmed_temporal
+                else ""
+            )
+            reindexed_kb_lines, reindexed_kb_mappings = _render_extra_references(
+                extra_ref_items, len(trimmed_mappings) + 1
+            )
             sys_try = _build_system_prompt(
                 prompt_name=plan.answer_prompt,
                 chart_text=trimmed_chart,
-                compact_temporal_text=compact_temporal_text,
+                compact_temporal_text=trimmed_compact,
                 enricher_blocks=enricher_blocks,
-                knowledge_lines=knowledge_lines,
+                knowledge_lines=reindexed_kb_lines,
             )
             try_msgs = [{"role": "system", "content": sys_try}, *convo_messages]
-            if await southbound.count_chat_tokens(plan.resolved_backend_model, try_msgs) <= input_budget:
+            if (
+                len(selected_records) <= 1
+                or await southbound.count_chat_tokens(plan.resolved_backend_model, try_msgs) <= input_budget
+            ):
                 chart_text = trimmed_chart
-                # Recompute mappings preserving knowledge items after trimmed chart
-                kb_mappings = [m for m in mappings if m.get("resourceType") == "KnowledgeReference"]
-                for offset, km in enumerate(kb_mappings, len(trimmed_mappings) + 1):
-                    km["index"] = offset
-                mappings = trimmed_mappings + kb_mappings
+                temporal_facts = trimmed_temporal
+                compact_temporal_text = trimmed_compact
+                knowledge_lines = reindexed_kb_lines
+                mappings = trimmed_mappings + reindexed_kb_mappings
                 messages = try_msgs
                 break
             selected_records = selected_records[:-1]
@@ -267,4 +308,5 @@ async def assemble_turn_context(
         safety_status=safety_status,
         safety_wire=safety_wire,
         messages=messages,
+        knowledge_lines=knowledge_lines,
     )

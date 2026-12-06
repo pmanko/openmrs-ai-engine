@@ -3,14 +3,14 @@ default_mode: quick
 models:
   gemma-4-e2b:
     ollama: gemma4:e2b
-    llamacpp: gemma-4-e2b
+    llamacpp: gemma-e2b
     openrouter: google/gemma-3-4b-it
     grata: google/gemma-4-e2b-it
     context_window: 49152
     reserved_output_tokens: 4096
   gemma-4-e4b:
     ollama: gemma4:e4b
-    llamacpp: gemma-4-e4b
+    llamacpp: gemma-e4b
     openrouter: google/gemma-3-4b-it
     grata: google/gemma-4-e4b-it
     context_window: 49152
@@ -22,9 +22,16 @@ models:
     grata: google/gemma-4-12b-it
     context_window: 49152
     reserved_output_tokens: 4096
+  gemma-4-12b-q4:
+    ollama: gemma4:12b
+    llamacpp: gemma-4-12b-q4
+    openrouter: google/gemma-4-12b-it
+    grata: google/gemma-4-12b-it
+    context_window: 49152
+    reserved_output_tokens: 4096
   gemma-4-26b:
     ollama: gemma4:26b
-    llamacpp: gemma-4-26b
+    llamacpp: gemma-26b
     openrouter: google/gemma-4-26b-a4b-it
     grata: google/gemma-4-26b-a4b-it
     context_window: 49152
@@ -52,7 +59,7 @@ models:
     reserved_output_tokens: 4096
   qwen-3.5-9b:
     ollama: qwen3.5:9b
-    llamacpp: qwen-3.5-9b
+    llamacpp: qwen3.5-9b
     openrouter: qwen/qwen3.5-9b
     grata: qwen/qwen3.5-9b
     context_window: 49152

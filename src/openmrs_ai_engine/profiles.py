@@ -15,7 +15,6 @@ _ALIAS_SHORTCUTS: Dict[str, str] = {
     "gemma-e2b": "gemma-4-e2b",
     "gemma-e4b": "gemma-4-e4b",
     "gemma-e4b-q8": "gemma-4-e4b",
-    "gemma-4-12b-q4": "gemma-4-12b",
     "gemma-26b": "gemma-4-26b",
     "gemma-26b-a4b": "gemma-4-26b",
     "gemma-4-26b-a4b": "gemma-4-26b",
@@ -94,7 +93,7 @@ def resolve_backend_model(
     cat = catalog or load_catalog()
     models = cat.get("models") or {}
     entry = models.get(canonical) or models.get(clean) or {}
-    key = "grata" if provider == "openai-compatible" else provider
+    key = "llamacpp" if provider == "openai-compatible" else provider
     return str(entry.get(key) or entry.get("llamacpp") or clean)
 
 

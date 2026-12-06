@@ -78,6 +78,48 @@ def chart_answer_response_format() -> Dict[str, Any]:
     }
 
 
+def review_verdict_response_format() -> Dict[str, Any]:
+    """Structured-output contract for clinical review verdicts."""
+    error_item = {
+        "type": "object",
+        "properties": {
+            "wrong": {"type": "string"},
+            "chart": {"type": "string"},
+        },
+        "required": ["wrong", "chart"],
+        "additionalProperties": False,
+    }
+    schema = {
+        "type": "object",
+        "properties": {
+            "answer_ok": {"type": "boolean"},
+            "errors": {"type": "array", "items": error_item},
+        },
+        "required": ["answer_ok", "errors"],
+        "additionalProperties": False,
+    }
+    return {
+        "type": "json_schema",
+        "json_schema": {"name": "clinical_review_verdict", "strict": True, "schema": schema},
+    }
+
+
+def indepth_response_format() -> Dict[str, Any]:
+    """Structured-output contract for In-Depth clinical elaboration claims."""
+    schema = {
+        "type": "object",
+        "properties": {
+            "claims": {"type": "array", "items": {"type": "string"}},
+        },
+        "required": ["claims"],
+        "additionalProperties": False,
+    }
+    return {
+        "type": "json_schema",
+        "json_schema": {"name": "indepth_claims", "strict": True, "schema": schema},
+    }
+
+
 def _claim_fragments_for_index(text: str, index: int) -> List[str]:
     marker = f"[{index}]"
     fragments: List[str] = []
@@ -172,6 +214,55 @@ def _parse_or_wrap_envelope(raw_text: str) -> Tuple[str, List[int], List[Any]]:
     return plain, citation_indices([], plain), []
 
 
+def _parse_review_verdict(raw_text: str) -> Tuple[Optional[bool], List[Dict[str, str]], str]:
+    normalized = normalize_envelope_json(raw_text)
+    cleaned = strip_inline_thought_blocks(str(raw_text or "")).strip()
+    try:
+        parsed = json.loads(normalized)
+    except (json.JSONDecodeError, TypeError):
+        parsed = None
+    if isinstance(parsed, dict) and "answer_ok" in parsed:
+        errors: List[Dict[str, str]] = []
+        for item in parsed.get("errors") or ():
+            if isinstance(item, Mapping):
+                wrong = str(item.get("wrong") or "").strip()
+                chart = str(item.get("chart") or "").strip()
+                if wrong or chart:
+                    errors.append({"wrong": wrong, "chart": chart})
+        answer_ok = bool(parsed.get("answer_ok")) and not errors
+        if answer_ok:
+            summary = "Review confirmed answer claims align with chart records."
+        else:
+            parts = [
+                f"{e['wrong']} (chart: {e['chart']})" if e["wrong"] and e["chart"] else (e["wrong"] or e["chart"])
+                for e in errors
+            ]
+            summary = "; ".join(parts)[:500] or "Review flagged an inconsistency with the chart."
+        return answer_ok, errors, summary
+    return None, [], cleaned[:500]
+
+
+def _parse_indepth_claims(raw_text: str) -> Tuple[str, Optional[List[str]]]:
+    normalized = normalize_envelope_json(raw_text)
+    try:
+        parsed = json.loads(normalized)
+    except (json.JSONDecodeError, TypeError):
+        parsed = None
+    if isinstance(parsed, dict) and isinstance(parsed.get("claims"), list):
+        claims: List[str] = []
+        for raw_claim in parsed["claims"]:
+            if not isinstance(raw_claim, str) or not raw_claim.strip():
+                continue
+            fixed, _, _ = enforce_product_citation_contract(raw_claim.strip(), [], [])
+            if fixed.strip():
+                claims.append(fixed.strip())
+        if not claims:
+            return "", []
+        return "\n".join(f"- {c}" for c in claims), claims
+    plain = strip_inline_thought_blocks(str(raw_text or "")).strip()
+    return plain, None
+
+
 def _format_answer_validation(
     gate_result: Optional[Mapping[str, Any]], block_issues: Sequence[Mapping[str, Any]]
 ) -> Dict[str, Any]:
@@ -244,8 +335,6 @@ async def execute_clinical_turn(
     answer_text, citations, citation_issues = enforce_product_citation_contract(
         answer_text, raw_citations, blocks
     )
-    if not streamed_answer_text and answer_text:
-        yield ("answer_delta", {"delta": answer_text})
 
     gate_mode = "enforce" if plan.temporal_check != "off" else "off"
     gate_result: Optional[Dict[str, Any]] = None
@@ -266,7 +355,14 @@ async def execute_clinical_turn(
                 ),
                 "A deterministic temporal check flagged a claim in this answer.",
             )
-            answer_text = f"{answer_text}\n\n[Temporal verification note: {note}]".strip()
+            note_text = f"[Temporal verification note: {note}]"
+            if streamed_answer_text:
+                delta_suffix = f"\n\n{note_text}" if answer_text else note_text
+                yield ("answer_delta", {"delta": delta_suffix})
+            answer_text = f"{answer_text}\n\n{note_text}".strip()
+
+    if not streamed_answer_text and answer_text:
+        yield ("answer_delta", {"delta": answer_text})
 
     references = resolve_references(
         citations,
@@ -310,23 +406,54 @@ async def execute_clinical_turn(
                 ),
             },
         ]
+        review_verified = False
         try:
-            review_raw = await southbound.complete(
-                backend_model=plan.resolved_backend_model,
-                messages=review_msgs,
-                temperature=0.0,
-                max_tokens=1024,
-            )
-            envelope["answerValidation"]["reviewSummary"] = strip_inline_thought_blocks(
-                review_raw
-            ).strip()[:500]
+            review_kwargs: Dict[str, Any] = {
+                "backend_model": plan.resolved_backend_model,
+                "messages": review_msgs,
+                "temperature": 0.0,
+                "max_tokens": 1024,
+            }
+            if not has_mocked_complete:
+                review_kwargs["response_format"] = review_verdict_response_format()
+            review_raw = await southbound.complete(**review_kwargs)
+            verdict_ok, review_errors, review_summary = _parse_review_verdict(review_raw)
+            envelope["answerValidation"]["reviewSummary"] = review_summary
+            if verdict_ok is False or review_errors:
+                envelope["answerValidation"]["status"] = "flagged"
+                envelope["answerValidation"]["label"] = "Needs review"
+                envelope["answerValidation"]["summary"] = review_summary
+                existing_issues = list(envelope["answerValidation"].get("issues") or [])
+                for err in review_errors:
+                    existing_issues.append(
+                        {
+                            "severity": "fail",
+                            "source": "review_pass",
+                            "wrong": err["wrong"],
+                            "chart": err["chart"],
+                            "reason": (
+                                f"Review flagged '{err['wrong']}' vs chart '{err['chart']}'."
+                                if err["wrong"] and err["chart"]
+                                else (err["wrong"] or err["chart"])
+                            ),
+                        }
+                    )
+                envelope["answerValidation"]["issues"] = existing_issues
+            else:
+                review_verified = True
         except Exception as exc:
             envelope["answerValidation"]["reviewSummary"] = f"review_unavailable:{type(exc).__name__}"
+
         for ref in envelope["references"]:
             if ref.get("resolutionStatus") == "resolved":
-                ref["groundingStatus"] = "verified"
-                ref["grounded"] = True
-                ref["support"] = SUPPORTED
+                if review_verified:
+                    ref["groundingStatus"] = "verified"
+                    ref["grounded"] = True
+                    ref["support"] = SUPPORTED
+                else:
+                    ref["groundingStatus"] = "unchecked"
+                    ref["grounded"] = None
+                    ref["support"] = UNCHECKED
         yield ("answer_validation", dict(envelope))
         yield ("evidence_updated", dict(envelope))
 
@@ -336,25 +463,54 @@ async def execute_clinical_turn(
             return
         yield ("indepth_pending", dict(envelope))
         try:
+            indepth_sys_parts = [load_prompt(plan.indepth_prompt)]
+            if assembled.chart_text:
+                indepth_sys_parts.append(f"Patient chart records:\n{assembled.chart_text.rstrip()}")
+            if assembled.knowledge_lines:
+                indepth_sys_parts.append(
+                    "Reference knowledge:\n" + "\n".join(assembled.knowledge_lines)
+                )
             indepth_msgs = [
-                {
-                    "role": "system",
-                    "content": load_prompt(plan.indepth_prompt)
-                    + (f"\n\nPatient chart records:\n{assembled.chart_text}" if assembled.chart_text else ""),
-                },
+                {"role": "system", "content": "\n\n".join(indepth_sys_parts)},
                 {
                     "role": "user",
                     "content": f"Question: {assembled.question}\n\nInitial answer: {answer_text}",
                 },
             ]
-            indepth_raw = await southbound.complete(
-                backend_model=plan.resolved_backend_model,
-                messages=indepth_msgs,
-                temperature=temperature if temperature is not None else 0.0,
-                max_tokens=max_tokens or 1536,
-            )
-            indepth_answer = strip_inline_thought_blocks(indepth_raw).strip() or answer_text
-            envelope["inDepth"] = {"status": "done", "answer": indepth_answer}
+            indepth_kwargs: Dict[str, Any] = {
+                "backend_model": plan.resolved_backend_model,
+                "messages": indepth_msgs,
+                "temperature": temperature if temperature is not None else 0.0,
+                "max_tokens": max_tokens or 1536,
+            }
+            if not has_mocked_complete:
+                indepth_kwargs["response_format"] = indepth_response_format()
+            indepth_raw = await southbound.complete(**indepth_kwargs)
+            indepth_answer, parsed_claims = _parse_indepth_claims(indepth_raw)
+            if not indepth_answer and parsed_claims is None:
+                indepth_answer = answer_text
+            if assembled.temporal_facts and indepth_answer:
+                indepth_gate = temporal.run_temporal_gate(
+                    assembled.question,
+                    indepth_answer,
+                    citation_indices([], indepth_answer),
+                    assembled.temporal_facts,
+                    gate_mode,
+                )
+                if gate_mode == "enforce" and not indepth_gate.get("passed", True):
+                    note = next(
+                        (
+                            c.get("reason")
+                            for c in (indepth_gate.get("checks") or [])
+                            if c.get("status") == "fail" and c.get("reason")
+                        ),
+                        "A deterministic temporal check flagged a claim in this in-depth summary.",
+                    )
+                    indepth_answer = f"{indepth_answer}\n\n[Temporal verification note: {note}]".strip()
+            indepth_obj: Dict[str, Any] = {"status": "done", "answer": indepth_answer}
+            if parsed_claims is not None:
+                indepth_obj["claims"] = parsed_claims
+            envelope["inDepth"] = indepth_obj
             yield ("indepth_done", dict(envelope))
         except Exception as exc:
             envelope["inDepth"] = {"status": "error", "error": f"{type(exc).__name__}: {exc}"}
