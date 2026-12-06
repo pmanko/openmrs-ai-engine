@@ -27,10 +27,10 @@ layout (`openmrs_ai_core`, `openmrs_ai_engine`, `openmrs_ai_extensions`, `openmr
 - [x] Port `llama-router` slot LRU eviction and Ollama preload helpers into `southbound.py`.
 
 ### 2.3 `src/openmrs_ai_extensions/` (Lazy In-Process Knowledge & Safety Packs)
-- [ ] Populate `who_smart_hiv_kb/assets/corpus.jsonl` (coded WHO SMART HIV & primary-care snippets with `CIEL`, `ICD-10-WHO`, `SNOMED-CT`, `WHO-ATC`, `LOINC`, section provenance, and WHO URLs) and hybrid chart-signal + lexical matcher.
-- [ ] Populate `terminology_kb/` concept metadata compiler + optional compressed `terminology_kb.sqlite.gz` CIEL/SNOMED/LOINC dictionary pack.
-- [ ] Port DDInter 2.0 + RxNorm + CIEL substance resolver, fixed-dose combination expansion (`TLD`, `Combivir`, `Kaletra`, `Co-trimoxazole`, `RHZE`), and cross-reactivity evaluator into `drug_safety_packs/` (`assets/ddi_kb.sqlite.gz` + `cross_reactivity_groups.json`), retiring external DDI HTTP calls.
+- [x] Populate `who_smart_hiv_kb/assets/corpus.jsonl` (coded WHO SMART HIV & primary-care snippets with `CIEL`, `ICD-10-WHO`, `SNOMED-CT`, `WHO-ATC`, `LOINC`, section provenance, and WHO URLs) and hybrid chart-signal + lexical matcher.
+- [x] Populate `terminology_kb/` concept metadata compiler + optional compressed `terminology_kb.sqlite.gz` CIEL/SNOMED/LOINC dictionary pack.
+- [x] Port DDInter 2.0 + RxNorm + CIEL substance resolver, fixed-dose combination expansion (`TLD`, `Combivir`, `Kaletra`, `Co-trimoxazole`, `RHZE`), and cross-reactivity evaluator into `drug_safety_packs/` (`assets/ddi_kb.sqlite.gz` + `cross_reactivity_groups.json`), retiring external DDI HTTP calls.
 
 ### 2.4 `src/openmrs_ai_devtools/` & Compose Cutover
-- [ ] Port full `querystore_export.py` CLI for offline chart fixture capture.
+- [x] Port full `querystore_export.py` CLI for offline chart fixture capture.
 - [ ] Switch `CHARTSEARCH_HUB_ENDPOINT_URL=http://openmrs-ai-engine:8080/v1/chat/completions` in `openmrs-contrib-ansible-docker-compose` (`files/emr-3-ai-hub/`) and verify live OpenMRS 3 browser + evaluation smoke suite.

@@ -1,0 +1,30 @@
+{
+  "packageId": "openmrs-chartsearchai-cross-reactivity-v1",
+  "version": "1.0",
+  "reviewState": "clinically_approved",
+  "source": "OpenMRS ChartSearchAI cross-reactivity seed",
+  "description": "Clinical cross-reactivity families spanning ATC branches and drug-allergy hypersensitivity groups.",
+  "groups": [
+    {
+      "name": "Sulfonamide / Sulfa",
+      "note": "Sulfonamide antibiotic hypersensitivity can cross-react across sulfamethoxazole/trimethoprim, sulfadiazine, sulfasalazine, and dapsone.",
+      "atcPrefixes": ["J01EE", "J01EC"],
+      "tokens": ["sulfa", "sulfonamide", "cotrimoxazole", "co-trimoxazole"],
+      "members": ["sulfamethoxazole", "sulfadiazine", "sulfasalazine", "dapsone"]
+    },
+    {
+      "name": "Penicillin / Beta-lactam",
+      "note": "Penicillin hypersensitivity warrants caution across aminopenicillins and related beta-lactam antibiotics.",
+      "atcPrefixes": ["J01CA", "J01CE", "J01CF", "J01CR", "J01D"],
+      "tokens": ["penicillin", "beta-lactam", "amoxicillin", "ampicillin"],
+      "members": ["amoxicillin", "ampicillin", "penicillin", "piperacillin", "flucloxacillin", "ceftriaxone", "cefuroxime"]
+    },
+    {
+      "name": "NSAID / Salicylate",
+      "note": "Non-steroidal anti-inflammatory drugs may cross-react across propionic acid derivatives and salicylates.",
+      "atcPrefixes": ["M01AE", "N02BA"],
+      "tokens": ["nsaid", "aspirin", "salicylate"],
+      "members": ["ibuprofen", "diclofenac", "naproxen", "indomethacin", "meloxicam", "aspirin"]
+    }
+  ]
+}
