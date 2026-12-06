@@ -140,3 +140,50 @@ def test_terminology_pack_sqlite_lookup_and_glossary() -> None:
     assert row is not None
     assert row["preferred_name"] == "CD4 count"
     assert "CIEL:5497" in row["mapping_codes"]
+
+
+def test_extension_budget_caps_and_multi_mapping_structured_order() -> None:
+    who, term = load_enabled_enrichers(("who_smart_hiv_kb", "terminology_kb"))
+    tight_inp = EnrichmentInput(
+        patient_uuid="p-tight",
+        question="Should this patient stay on dolutegravir during tuberculosis rifampicin therapy?",
+        records=[
+            {
+                "text": "CD4 count: 420 cells/uL",
+                "metadata": {
+                    "concept_uuid": "5497AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+                    "mapping_codes": ["CIEL:5497", "LOINC:24467-3"],
+                    "units": "cells/uL",
+                },
+            }
+        ],
+        citation_map={},
+        conversation=(),
+        max_tokens=5,
+        token_counter=lambda s: max(1, len(s) // 4),
+    )
+    assert term.enrich(tight_inp) is None
+    who_out = who.enrich(tight_inp)
+    assert who_out is None or who_out.token_count <= 5
+
+    # Structured drug_order with multiple CIEL mapping_codes in ONE order suppresses intra-order warnings
+    checker = load_safety_checker(("drug_safety_packs",))
+    assert checker is not None
+    out = checker.evaluate(
+        patient_uuid="p-combo",
+        question="Review current ART regimen.",
+        reference_date="2026-11-26",
+        records=[
+            {
+                "resourceType": "drug_order",
+                "date": "2026-10-01",
+                "text": "Abacavir / lamivudine / dolutegravir fixed-dose tablet",
+                "metadata": {
+                    "mapping_codes": ["CIEL:165606", "CIEL:628", "CIEL:70056"],
+                    "action": "NEW",
+                },
+            }
+        ],
+    )
+    assert out.status == "checked"
+    assert out.warnings == ()

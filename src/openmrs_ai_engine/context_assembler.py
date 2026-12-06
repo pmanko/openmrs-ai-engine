@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import inspect
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from openmrs_ai_core import render_chart, resolve_ranked_hits_with_retry, temporal
@@ -206,11 +207,20 @@ async def assemble_turn_context(
     }
     safety_status = "unavailable"
     if safety_checker is not None:
-        outcome = safety_checker.evaluate(
-            patient_uuid=patient_uuid,
-            question=question,
-            records=selected_records,
-        )
+        eval_kwargs: Dict[str, Any] = {
+            "patient_uuid": patient_uuid,
+            "question": question,
+            "records": selected_records,
+        }
+        try:
+            sig = inspect.signature(safety_checker.evaluate)
+            if "reference_date" in sig.parameters or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+            ):
+                eval_kwargs["reference_date"] = effective_ref_date or None
+        except (TypeError, ValueError):
+            pass
+        outcome = safety_checker.evaluate(**eval_kwargs)
         safety_wire = outcome.to_wire_dict()
         safety_status = outcome.status
         if outcome.prompt_facts_block and outcome.prompt_facts_block.strip():

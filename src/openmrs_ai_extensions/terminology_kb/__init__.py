@@ -6,6 +6,7 @@ import gzip
 import json
 from pathlib import Path
 import sqlite3
+import threading
 from typing import Any, Dict, List, Mapping, Optional
 
 from openmrs_ai_core.ports import EnrichmentDisclosure, EnrichmentInput, EnrichmentOutput
@@ -37,6 +38,7 @@ class CielTerminologyEnricher:
 
     def __init__(self, sqlite_gz_path: Path = DEFAULT_SQLITE_GZ_PATH) -> None:
         self._sqlite_gz_path = sqlite_gz_path
+        self._lock = threading.Lock()
         self._conn: sqlite3.Connection | None = None
         self._by_code: Dict[str, Dict[str, Any]] | None = None
         self._by_uuid: Dict[str, Dict[str, Any]] | None = None
@@ -44,33 +46,40 @@ class CielTerminologyEnricher:
     def _ensure_loaded(self) -> None:
         if self._by_code is not None and self._by_uuid is not None:
             return
-        self._by_code = {}
-        self._by_uuid = {}
-        if not self._sqlite_gz_path.is_file():
-            return
-        raw = gzip.decompress(self._sqlite_gz_path.read_bytes())
-        conn = sqlite3.connect(":memory:", check_same_thread=False)
-        conn.deserialize(raw)
-        self._conn = conn
-        cur = conn.execute(
-            "SELECT code, concept_uuid, preferred_name, concept_class, units, "
-            "mappings_json, synonyms_json, description FROM concepts"
-        )
-        for code, cuuid, name, cclass, units, mappings_json, synonyms_json, desc in cur.fetchall():
-            row = {
-                "code": code,
-                "concept_uuid": cuuid or "",
-                "preferred_name": name or "",
-                "concept_class": cclass or "",
-                "units": units or "",
-                "mapping_codes": json.loads(mappings_json) if mappings_json else [],
-                "synonyms": json.loads(synonyms_json) if synonyms_json else [],
-                "description": desc or "",
-            }
-            if code:
-                self._by_code[str(code).upper()] = row
-            if cuuid:
-                self._by_uuid[str(cuuid).upper()] = row
+        with self._lock:
+            if self._by_code is not None and self._by_uuid is not None:
+                return
+            by_code: Dict[str, Dict[str, Any]] = {}
+            by_uuid: Dict[str, Dict[str, Any]] = {}
+            if not self._sqlite_gz_path.is_file():
+                self._by_code = by_code
+                self._by_uuid = by_uuid
+                return
+            raw = gzip.decompress(self._sqlite_gz_path.read_bytes())
+            conn = sqlite3.connect(":memory:", check_same_thread=False)
+            conn.deserialize(raw)
+            cur = conn.execute(
+                "SELECT code, concept_uuid, preferred_name, concept_class, units, "
+                "mappings_json, synonyms_json, description FROM concepts"
+            )
+            for code, cuuid, name, cclass, units, mappings_json, synonyms_json, desc in cur.fetchall():
+                row = {
+                    "code": code,
+                    "concept_uuid": cuuid or "",
+                    "preferred_name": name or "",
+                    "concept_class": cclass or "",
+                    "units": units or "",
+                    "mapping_codes": json.loads(mappings_json) if mappings_json else [],
+                    "synonyms": json.loads(synonyms_json) if synonyms_json else [],
+                    "description": desc or "",
+                }
+                if code:
+                    by_code[str(code).upper()] = row
+                if cuuid:
+                    by_uuid[str(cuuid).upper()] = row
+            self._conn = conn
+            self._by_code = by_code
+            self._by_uuid = by_uuid
 
     def lookup_concept(self, code_or_uuid: str) -> Optional[Dict[str, Any]]:
         """Look up a single CIEL code or UUID in the compressed SQLite concept pack."""
@@ -144,12 +153,15 @@ class CielTerminologyEnricher:
 
         combined = "\n\n".join(sections)
         if inp.token_counter(combined) > inp.max_tokens:
-            # Progressively tighten max_entries until within budget
+            fitted = ""
             for k in (8, 5, 3, 1):
                 smaller, _ = build_terminology_context(augmented, max_entries=k)
                 if smaller and inp.token_counter(smaller) <= inp.max_tokens:
-                    combined = smaller
+                    fitted = smaller
                     break
+            if not fitted:
+                return None
+            combined = fitted
 
         return EnrichmentOutput(
             enricher_id=self.enricher_id,
