@@ -38,12 +38,13 @@ async def resolve_ranked_hits_with_retry(
         return []
 
     by_identity = _index_by_identity(ledger_records)
-    resolved_by_identity: dict[tuple[Any, Any], dict[str, Any]] = {}
+    resolved_by_versioned_identity: dict[tuple[tuple[Any, Any], Any], dict[str, Any]] = {}
     unresolved: list[dict[str, Any]] = []
     for hit in hits:
+        hit_key = (_identity(hit), hit.get("lastModified"))
         record = by_identity.get(_identity(hit))
         if record is not None and record.get("lastModified") == hit.get("lastModified"):
-            resolved_by_identity[_identity(hit)] = record
+            resolved_by_versioned_identity[hit_key] = record
         else:
             unresolved.append(hit)
 
@@ -54,12 +55,13 @@ async def resolve_ranked_hits_with_retry(
             fresh_ledger = []
         fresh_by_identity = _index_by_identity(fresh_ledger)
         for hit in unresolved:
+            hit_key = (_identity(hit), hit.get("lastModified"))
             record = fresh_by_identity.get(_identity(hit))
             if record is not None and record.get("lastModified") == hit.get("lastModified"):
-                resolved_by_identity[_identity(hit)] = record
+                resolved_by_versioned_identity[hit_key] = record
 
     return [
-        resolved_by_identity[_identity(hit)]
+        resolved_by_versioned_identity[(_identity(hit), hit.get("lastModified"))]
         for hit in hits
-        if _identity(hit) in resolved_by_identity
+        if (_identity(hit), hit.get("lastModified")) in resolved_by_versioned_identity
     ]

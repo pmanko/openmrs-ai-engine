@@ -31,8 +31,9 @@ def render_chart(records: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any
     Each well-formed record becomes one line ``[N] (date) text (part of: <panel>) [dateKind]``
     (the group label is omitted when absent; the trailing ``[dateKind]`` marker is omitted for
     genuine clinical events). ``mappings[k]`` = ``{index, resourceType, resourceUuid, date, text}``
-    for the grounding / citation layer (its ``text`` carries the full rendered body, marker
-    included). Complete source adapters validate stable identities before calling this renderer;
+    for the grounding / citation layer (its ``text`` omits the trailing ``[dateKind]`` marker,
+    which is model-visible only so grounding checks are not polluted). Complete source adapters
+    validate stable identities before calling this renderer;
     malformed inline/debug records remain omitted so numbering stays dense.
 
     A record always shows a date, even when ``dateKind`` is not ``clinical_event`` — never an

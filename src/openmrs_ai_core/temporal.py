@@ -307,9 +307,10 @@ def resolve_anchor(
         return _dt.date.today().isoformat()
     if _ISO_RE.fullmatch(mode):
         return mode
-    clinical = [e["date"] for e in parse_events(chart) if not _is_admin_event(e)]
-    if clinical:
-        return max(clinical)
+    events = parse_events(chart)
+    if events:
+        clinical = [e["date"] for e in events if not _is_admin_event(e)]
+        return max(clinical) if clinical else None
     dates = _DATE_RE.findall(chart or "")
     return max(dates) if dates else None
 
@@ -350,6 +351,11 @@ def parse_dated_observations(chart: str) -> List[Dict[str, Any]]:
         date = last_date
         if date is None:
             continue  # record(s) before any dated line — no date to attribute
+        if (
+            _DATE_KIND_MARKER_RE.search(rest)
+            or _record_class(rest).strip().lower() in _ADMIN_CLASSES
+        ):
+            continue
         if " — " in rest:
             rest = rest.split(" — ", 1)[1]
         if ":" not in rest:
@@ -465,6 +471,8 @@ def parse_dated_date_observations(chart: str) -> List[Dict[str, Any]]:
         if source_date is None:
             continue
         cls = _record_class(rest)
+        if _DATE_KIND_MARKER_RE.search(rest) or cls.strip().lower() in _ADMIN_CLASSES:
+            continue
         if " — " in rest:
             rest = rest.split(" — ", 1)[1]
         if ":" not in rest:
@@ -834,11 +842,12 @@ def _extract_categorical_series(events: List[Dict[str, Any]]) -> List[Dict[str, 
 
 
 def _clinical_encounter_events(events: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Return only records that explicitly represent an encounter or visit."""
+    """Return only clinical records that explicitly represent an encounter or visit."""
     return [
         event
         for event in events
-        if str(event.get("cls") or "").strip().lower() in _ENCOUNTER_CLASSES
+        if not _is_admin_event(event)
+        and str(event.get("cls") or "").strip().lower() in _ENCOUNTER_CLASSES
     ]
 
 

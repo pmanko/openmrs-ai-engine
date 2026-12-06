@@ -114,3 +114,18 @@ def test_empty_hits_resolve_to_an_empty_list_without_calling_refetch():
     resolved = asyncio.run(resolve_ranked_hits_with_retry([], [_record("one")], _no_refetch))
 
     assert resolved == []
+
+
+def test_duplicate_identity_hits_filter_each_hit_by_its_own_last_modified():
+    ledger = [_record("one", last_modified="2026-01-02T00:00:00Z")]
+    hits = [
+        _hit("one", last_modified="2026-01-02T00:00:00Z"),
+        _hit("one", last_modified="2026-01-01T00:00:00Z"),
+    ]
+
+    async def refetch():
+        return ledger
+
+    resolved = asyncio.run(resolve_ranked_hits_with_retry(hits, ledger, refetch))
+    assert len(resolved) == 1
+    assert resolved[0]["lastModified"] == "2026-01-02T00:00:00Z"

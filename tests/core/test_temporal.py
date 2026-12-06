@@ -1778,3 +1778,28 @@ def test_verified_series_endpoints_confirms_nothing_the_series_contradicts():
     assert temporal.verified_series_endpoints(_ENDPOINT_QUESTION, wrong_date, facts) == []
     # Without a window in the question, the 2024 weight is the earliest point.
     assert temporal.verified_series_endpoints("What was the earliest weight?", outside_window, facts) == []
+
+
+def test_admin_only_chart_and_marked_admin_records_are_excluded_from_clinical_reasoning():
+    admin_only_chart = (
+        "[1] (2026-05-20) Patient: Jane Doe. Born 1982-01-01 [administrative]\n"
+        "[2] (2026-04-10) Program: HIV Care enrollment [administrative]\n"
+    )
+    assert temporal.resolve_anchor("latest_record", admin_only_chart) is None
+
+    mixed_chart = (
+        "[1] (2026-06-10) Encounter: Adult Visit at Clinic A [administrative]\n"
+        "[2] (2026-06-10) Finding — Weight (kg): 99.0 kg [administrative]\n"
+        "[3] (2026-06-10) Plan — Return visit date: 2026-09-15 [administrative]\n"
+        "[4] (2026-01-07) Encounter: HIV Clinic Visit\n"
+        "[5] (2026-01-07) Finding — Weight (kg): 60.0 kg\n"
+    )
+    obs = temporal.parse_dated_observations(mixed_chart)
+    assert [(o["date"], o["value"]) for o in obs] == [("2026-01-07", 60.0)]
+
+    date_obs = temporal.parse_date_observations(mixed_chart)
+    assert date_obs == []
+
+    facts = temporal.build_temporal_facts(mixed_chart, anchor="2026-06-20")
+    assert facts["last_clinical_encounter"]["date"] == "2026-01-07"
+    assert facts["last_clinical_encounter"]["indices"] == [4]

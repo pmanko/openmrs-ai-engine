@@ -15,7 +15,7 @@ layout (`openmrs_ai_core`, `openmrs_ai_engine`, `openmrs_ai_extensions`, `openmr
 
 ### 2.1 `src/openmrs_ai_core/` (Must remain 100% stdlib, `python -S` clean)
 - [x] Port `chart_serializer.py` (`QueryDocument` formatting, `[1]..[N]` numbering, citation provenance map) + unit tests under `tests/core/test_chart_serializer.py`.
-- [x] Port `ranked_candidates.py` (QueryStore protected-tier retention and hybrid diversity selection) + `tests/core/test_ranked_candidates.py`.
+- [x] Port `ranked_candidates.py` (QueryStore ranked-hit identity and version reconciliation with single-refetch retry) + `tests/core/test_ranked_candidates.py`.
 - [x] Port `temporal.py` (deterministic clinical date/value binding, last-visit, upcoming-appointment, and numeric trend checks) + `tests/core/test_temporal.py`.
 - [x] Extract `table_blocks.py` (`_normalize_product_blocks` structured table normalization, empty-column pruning, cell citation validation) + `tests/core/test_table_blocks.py`.
 
