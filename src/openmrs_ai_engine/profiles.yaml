@@ -1,30 +1,139 @@
 default_mode: quick
 
 models:
+  gemma-4-e2b:
+    ollama: gemma4:e2b
+    llamacpp: gemma-e2b
+    openrouter: google/gemma-3-4b-it
+    grata: google/gemma-4-e2b-it
+    context_window: 49152
+    reserved_output_tokens: 4096
+  gemma-4-e4b:
+    ollama: gemma4:e4b
+    llamacpp: gemma-e4b
+    openrouter: google/gemma-3-4b-it
+    grata: google/gemma-4-e4b-it
+    context_window: 49152
+    reserved_output_tokens: 4096
   gemma-4-12b:
     ollama: gemma4:12b
     llamacpp: gemma-4-12b
     openrouter: google/gemma-4-12b-it
     grata: google/gemma-4-12b-it
-    context_window: 32768
+    context_window: 49152
+    reserved_output_tokens: 4096
+  gemma-4-12b-q4:
+    ollama: gemma4:12b
+    llamacpp: gemma-4-12b-q4
+    openrouter: google/gemma-4-12b-it
+    grata: google/gemma-4-12b-it
+    context_window: 49152
+    reserved_output_tokens: 4096
   gemma-4-26b:
     ollama: gemma4:26b
-    llamacpp: gemma-4-26b
+    llamacpp: gemma-26b
     openrouter: google/gemma-4-26b-a4b-it
     grata: google/gemma-4-26b-a4b-it
-    context_window: 32768
-  gemma-4-e4b:
-    ollama: gemma4:e4b
-    llamacpp: gemma-4-e4b
-    openrouter: google/gemma-4-e4b-it
-    grata: google/gemma-4-e4b-it
-    context_window: 32768
+    context_window: 49152
+    reserved_output_tokens: 4096
+  gemma-4-31b:
+    ollama: gemma4:31b
+    llamacpp: gemma-31b
+    openrouter: google/gemma-4-31b-it
+    grata: google/gemma-4-31b-it
+    context_window: 49152
+    reserved_output_tokens: 4096
+  qwen-3-4b:
+    ollama: qwen3:4b
+    llamacpp: qwen3-4b
+    openrouter: qwen/qwen-2.5-72b-instruct
+    grata: qwen/qwen3-4b
+    context_window: 49152
+    reserved_output_tokens: 4096
+  qwen-3-8b:
+    ollama: qwen3:8b
+    llamacpp: qwen3-8b
+    openrouter: qwen/qwen3-8b
+    grata: qwen/qwen3-8b
+    context_window: 49152
+    reserved_output_tokens: 4096
   qwen-3.5-9b:
     ollama: qwen3.5:9b
-    llamacpp: qwen-3.5-9b
+    llamacpp: qwen3.5-9b
     openrouter: qwen/qwen3.5-9b
     grata: qwen/qwen3.5-9b
-    context_window: 32768
+    context_window: 49152
+    reserved_output_tokens: 4096
+  qwen-3-14b:
+    ollama: qwen3:14b
+    llamacpp: qwen3-14b
+    openrouter: qwen/qwen3-14b
+    grata: qwen/qwen3-14b
+    context_window: 49152
+    reserved_output_tokens: 4096
+  qwen-4-35b:
+    ollama: qwen4:35b
+    llamacpp: qwen4-35b
+    openrouter: qwen/qwen4-35b-a3b
+    grata: qwen/qwen4-35b-a3b
+    context_window: 49152
+    reserved_output_tokens: 4096
+  medgemma-1.5-4b:
+    ollama: medgemma1.5:latest
+    llamacpp: medgemma-1.5-4b
+    openrouter: google/gemma-3-27b-it
+    grata: google/medgemma-1.5-4b-it
+    context_window: 49152
+    reserved_output_tokens: 4096
+  medgemma-2-e4b:
+    ollama: medgemma2:e4b
+    llamacpp: medgemma-2-e4b
+    openrouter: google/medgemma-2-e4b-it
+    grata: google/medgemma-2-e4b-it
+    context_window: 49152
+    reserved_output_tokens: 4096
+  medgemma-2-26b:
+    ollama: medgemma2:26b
+    llamacpp: medgemma-2-26b
+    openrouter: google/medgemma-2-26b-a4b-it
+    grata: google/medgemma-2-26b-a4b-it
+    context_window: 49152
+    reserved_output_tokens: 4096
+  grata-house-1-pro:
+    ollama: house-1.0-pro
+    llamacpp: house-1.0-pro
+    openrouter: house-1.0-pro
+    grata: house-1.0-pro
+    context_window: 49152
+    reserved_output_tokens: 4096
+  grata-house-1-flash:
+    ollama: house-1.0-flash
+    llamacpp: house-1.0-flash
+    openrouter: house-1.0-flash
+    grata: house-1.0-flash
+    context_window: 49152
+    reserved_output_tokens: 4096
+  claude-sonnet-5.5:
+    ollama: anthropic/claude-sonnet-5.5
+    llamacpp: anthropic/claude-sonnet-5.5
+    openrouter: anthropic/claude-sonnet-5.5
+    grata: anthropic/claude-sonnet-5.5
+    context_window: 49152
+    reserved_output_tokens: 4096
+  claude-opus-5.5:
+    ollama: anthropic/claude-opus-5.5
+    llamacpp: anthropic/claude-opus-5.5
+    openrouter: anthropic/claude-opus-5.5
+    grata: anthropic/claude-opus-5.5
+    context_window: 49152
+    reserved_output_tokens: 4096
+  gemini-4-hydrogen:
+    ollama: google/gemini-4-hydrogen
+    llamacpp: google/gemini-4-hydrogen
+    openrouter: google/gemini-4-hydrogen
+    grata: google/gemini-4-hydrogen
+    context_window: 49152
+    reserved_output_tokens: 4096
 
 execution_modes:
   quick:
@@ -32,22 +141,34 @@ execution_modes:
     indepth_default: false
     review_pass: false
     temporal_check: deterministic
+    answer_prompt: synthesis-answer
+    review_prompt: validation-label-answer
+    indepth_prompt: synthesis-indepth
     description: Single-call clinical answer synthesis with deterministic temporal and citation verification.
   standard:
     staged: true
     indepth_default: true
     review_pass: false
     temporal_check: deterministic
+    answer_prompt: synthesis-answer
+    review_prompt: validation-label-answer
+    indepth_prompt: synthesis-indepth
     description: Direct answer synthesis followed by optional In-Depth clinical summary.
   fast_checked:
     staged: true
     indepth_default: false
     review_pass: true
     temporal_check: deterministic
+    answer_prompt: synthesis-answer
+    review_prompt: validation-label-answer
+    indepth_prompt: synthesis-indepth
     description: Direct answer synthesis with citation-grounding review pass.
   verified:
     staged: true
     indepth_default: true
     review_pass: true
     temporal_check: deterministic
+    answer_prompt: synthesis-answer
+    review_prompt: validation-label-answer
+    indepth_prompt: synthesis-indepth
     description: Grounding-reviewed answer synthesis plus In-Depth clinical summary.

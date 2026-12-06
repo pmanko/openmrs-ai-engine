@@ -20,11 +20,11 @@ layout (`openmrs_ai_core`, `openmrs_ai_engine`, `openmrs_ai_extensions`, `openmr
 - [x] Extract `table_blocks.py` (`_normalize_product_blocks` structured table normalization, empty-column pruning, cell citation validation) + `tests/core/test_table_blocks.py`.
 
 ### 2.2 `src/openmrs_ai_engine/` (FastAPI & Async Transport)
-- [ ] Port full `QueryStoreClient` pagination, conditional ETag/version headers, and error normalization into `querystore_client.py`.
-- [ ] Port `context_assembler.py` wiring `QueryStoreClient`, `PatientLedgerCache`, exact `/tokenize` ceiling checks, and hexagonal `ContextEnricher` / `MedicationSafetyChecker` dispatch.
-- [ ] Port single-call and 2-stage `pipeline.py` (`answer_synth`, deterministic temporal/citation verification, optional `review`, capability-gated `indepth` pass, cancellation propagation).
-- [ ] Copy ChartSearchAI clinical prompts (`synthesis-answer.txt`, `synthesis-chartsearchai.txt`, `synthesis-cite-or-abstain.txt`, `synthesis-coverage.txt`, `synthesis-date-output-contract.txt`, `synthesis-indepth.txt`, `validation*.txt`, `review*.txt`) into `src/openmrs_ai_engine/prompts/`.
-- [ ] Port `llama-router` slot LRU eviction and Ollama preload helpers into `southbound.py`.
+- [x] Port full `QueryStoreClient` pagination, conditional ETag/version headers, and error normalization into `querystore_client.py`.
+- [x] Port `context_assembler.py` wiring `QueryStoreClient`, `PatientLedgerCache`, exact `/tokenize` ceiling checks, and hexagonal `ContextEnricher` / `MedicationSafetyChecker` dispatch.
+- [x] Port single-call and 2-stage `pipeline.py` (`answer_synth`, deterministic temporal/citation verification, optional `review`, capability-gated `indepth` pass, cancellation propagation).
+- [x] Copy ChartSearchAI clinical prompts (`synthesis-answer.txt`, `synthesis-chartsearchai.txt`, `synthesis-cite-or-abstain.txt`, `synthesis-coverage.txt`, `synthesis-date-output-contract.txt`, `synthesis-indepth.txt`, `validation*.txt`, `review*.txt`) into `src/openmrs_ai_engine/prompts/`.
+- [x] Port `llama-router` slot LRU eviction and Ollama preload helpers into `southbound.py`.
 
 ### 2.3 `src/openmrs_ai_extensions/` (Lazy In-Process Knowledge & Safety Packs)
 - [ ] Populate `who_smart_hiv_kb/assets/corpus.jsonl` (coded WHO SMART HIV & primary-care snippets with `CIEL`, `ICD-10-WHO`, `SNOMED-CT`, `WHO-ATC`, `LOINC`, section provenance, and WHO URLs) and hybrid chart-signal + lexical matcher.

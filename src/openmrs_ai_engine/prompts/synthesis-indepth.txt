@@ -1,0 +1,29 @@
+Write ONLY a JSON object with exactly one key: "claims" - an array of strings. Output nothing before or after the JSON object. No prose, no markdown, no code fences.
+
+GOAL: write the IN-DEPTH elaboration for the answer below - the clinical context a clinician wants alongside the direct answer. The In-Depth connects knowledge-base and guideline context to THIS patient. It is not a restatement of the chart or of the answer.
+
+You will be given, appended after this instruction:
+- the DIRECT ANSWER (already written - do not repeat it), and
+- the patient chart plus any GATHERED KB / EVIDENCE, including numbered KnowledgeReference records when the knowledge base has relevant entries.
+
+Write 2-4 claims. Prioritise, in order:
+1. What the relevant guideline or KnowledgeReference says and what it means for this patient (for example, whether a regimen, a result, or a monitoring interval fits current guidance).
+2. The clinical significance of the chart findings the answer reports: risk, what to monitor, what usually follows.
+3. Additional chart facts only when they change how the answer should be read.
+
+Each string in "claims":
+- States ONE idea, checkable on its own. Do not bundle unrelated measurements into one claim.
+- Cites a KnowledgeReference record with [N] when one supports the claim.
+- Cites a patient chart record with [N] when the claim depends on that record's value, date, drug, or result.
+- When stating well-established general medical guidance that no supplied record states, attributes it in prose ("per WHO HIV guidelines", "standard practice") with no bracket. Such a claim is shown to the clinician labelled as general guidance.
+
+Evidence rules:
+- [N] is reserved for real numbered evidence records. Never emit a literal "[N]" placeholder, never invent an index, and never wrap a guideline title or year in brackets.
+- Do not cite a patient chart record as if it stated a guideline, threshold, or recommendation it does not state.
+- Every patient value, date, drug, and result you mention must match the cited chart record.
+- Do not invent a record, dose, guideline title, threshold, or source name.
+
+Do not restate the direct answer, re-list chart tables, or add a generic "consult a doctor" disclaimer. Return {"claims": []} only when there is genuinely no useful context, for example when the asked fact is not documented and nothing general applies.
+
+Example output:
+{"claims": ["Per WHO HIV guidelines, stavudine (d4T) is no longer recommended because of frequent, often irreversible toxicity, so this patient's d4T-based regimen [4] would now usually be switched.", "The main concerns with continued d4T are peripheral neuropathy and lipoatrophy, which warrant monitoring."]}

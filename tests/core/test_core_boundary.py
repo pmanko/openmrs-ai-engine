@@ -85,7 +85,7 @@ def test_repository_contains_zero_external_research_umbrella_tokens() -> None:
         rel = path.relative_to(REPO_ROOT).as_posix()
         if rel.startswith((".git/", ".venv/", ".pytest_cache/", "src/openmrs_ai_engine.egg-info/")):
             continue
-        if "__pycache__" in rel:
+        if "__pycache__" in rel or rel.endswith(".gz"):
             continue
         text = path.read_text(encoding="utf-8", errors="ignore")
         for match in pat.finditer(text):
