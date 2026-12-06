@@ -1797,7 +1797,7 @@ def test_admin_only_chart_and_marked_admin_records_are_excluded_from_clinical_re
     obs = temporal.parse_dated_observations(mixed_chart)
     assert [(o["date"], o["value"]) for o in obs] == [("2026-01-07", 60.0)]
 
-    date_obs = temporal.parse_date_observations(mixed_chart)
+    date_obs = temporal.parse_dated_date_observations(mixed_chart)
     assert date_obs == []
 
     facts = temporal.build_temporal_facts(mixed_chart, anchor="2026-06-20")
