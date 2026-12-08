@@ -250,7 +250,7 @@ def test_non_destructive_temporal_gate_and_substance_retry() -> None:
         ]
         done = next(payload for name, payload in events if name == "answer_done")
         assert "[Temporal verification note:" not in done["answer"]
-        assert done["answerValidation"]["status"] == "flagged"
+        assert done["answerValidation"]["status"] == "needs_review"
 
         # 2. Substance gate retries empty draft once, or fails closed if still empty
         calls: list[float] = []
@@ -274,6 +274,6 @@ def test_non_destructive_temporal_gate_and_substance_retry() -> None:
         assert len(calls) == 2
         assert calls[1] >= 0.4
         assert done_empty["answer"] == FALLBACK_ANSWER
-        assert done_empty["answerValidation"]["status"] == "flagged"
+        assert done_empty["answerValidation"]["status"] == "needs_review"
 
     asyncio.run(_run())

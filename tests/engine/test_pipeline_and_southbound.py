@@ -202,6 +202,8 @@ def test_streaming_pipeline_decodes_json_deltas_resolves_refs_and_runs_temporal_
         assert '"obs-w1"' in body
         assert '"ord-1"' in body
         assert "dolutegravir" in body.lower()
+        assert '"safetyWarnings"' in body
+        assert '"temporalGate"' in body
 
     # Non-streaming completion returns OpenAI chat.completion JSON
     monkeypatch.setattr(SouthboundModelAdapter, "complete", fake_complete)
@@ -395,7 +397,7 @@ def test_budget_trim_rebuilds_temporal_and_kb_indices_and_verified_mode(monkeypa
         assert resp.status_code == 200
         body = resp.text
         assert "event: answer_validation" in body
-        assert '"status": "flagged"' in body
+        assert '"status": "needs_review"' in body
         assert '"grounded": null' in body
         assert "event: indepth_done" in body
         assert "- Dolutegravir is recommended per WHO guidance [2]." in body
