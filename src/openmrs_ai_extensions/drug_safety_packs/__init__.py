@@ -551,7 +551,6 @@ class DdinterDrugSafetyChecker:
         seen_active_ids: Set[str] = set()
         order_sources: Dict[str, List[int]] = {}
         allergy_tokens: List[str] = []
-        active_conditions: List[str] = []
         order_idx = 0
 
         for rec in records:
@@ -566,36 +565,39 @@ class DdinterDrugSafetyChecker:
                 not meta and norm_type in {"", "inlinerecord"} and idx.scan_text_drugs(text)
             ):
                 if not _order_is_active(
-                    meta, text, ref_date, order_date=str(rec.get("clinicalDate") or rec.get("date") or "") or None
+                    meta,
+                    text,
+                    ref_date,
+                    order_date=str(rec.get("date") or rec.get("clinicalDate") or "") or None,
                 ):
                     continue
+                order_idx += 1
                 active_order_count += 1
-                is_structured_order = bool(meta and norm_type in {"drugorder", "medicationdispense"})
-                matched_groups = idx.resolve_record_drug_groups(meta) if meta else []
-                if not matched_groups:
-                    matched_groups = idx.scan_text_drug_groups(text)
-                    is_structured_order = False if not meta else is_structured_order
+                matched_groups = (
+                    idx.resolve_record_drug_groups(meta)
+                    if meta
+                    else idx.scan_text_drug_groups(text)
+                )
                 if matched_groups:
                     mapped_active_order_count += 1
-                if is_structured_order and matched_groups:
-                    order_idx += 1
-                    record_order_id = order_idx
+                if meta:
                     for grp in matched_groups:
-                        for drug in grp:
-                            did = drug["id"]
-                            if did not in seen_active_ids:
-                                seen_active_ids.add(did)
-                                active_ids.append(did)
-                            order_sources.setdefault(did, []).append(record_order_id)
-                else:
-                    for grp in matched_groups:
-                        order_idx += 1
                         for drug in grp:
                             did = drug["id"]
                             if did not in seen_active_ids:
                                 seen_active_ids.add(did)
                                 active_ids.append(did)
                             order_sources.setdefault(did, []).append(order_idx)
+                else:
+                    for grp in matched_groups:
+                        sub_order_idx = order_idx
+                        order_idx += 1
+                        for drug in grp:
+                            did = drug["id"]
+                            if did not in seen_active_ids:
+                                seen_active_ids.add(did)
+                                active_ids.append(did)
+                            order_sources.setdefault(did, []).append(sub_order_idx)
             elif norm_type in {"allergy", "allergyintolerance"}:
                 if str(meta.get("verification_status") or "").strip().upper() == "REFUTED":
                     continue
@@ -604,24 +606,14 @@ class DdinterDrugSafetyChecker:
                     if val and val not in allergy_tokens:
                         allergy_tokens.append(val)
                 if not meta and text:
-                    cleaned_allergy = re.sub(r"^\(\d{4}-\d{2}-\d{2}\)\s*Allergy(?:\s*to)?:\s*", "", text, flags=re.I).strip()
+                    cleaned_allergy = re.sub(
+                        r"^\(\d{4}-\d{2}-\d{2}\)\s*Allergy(?:\s*to)?:\s*",
+                        "",
+                        text,
+                        flags=re.I,
+                    ).strip()
                     if cleaned_allergy and cleaned_allergy not in allergy_tokens:
                         allergy_tokens.append(cleaned_allergy)
-            elif norm_type in {"condition", "diagnosis"}:
-                if _condition_is_active(meta, text):
-                    for key in ("concept_name", "non_coded"):
-                        val = str(meta.get(key) or "").strip()
-                        if val and val not in active_conditions:
-                            active_conditions.append(val)
-                    if not meta and text:
-                        cleaned_cond = re.sub(
-                            r"^\(\d{4}-\d{2}-\d{2}\)\s*(?:Condition|Diagnosis):\s*",
-                            "",
-                            text,
-                            flags=re.I,
-                        ).split(".", 1)[0].strip()
-                        if cleaned_cond and cleaned_cond not in active_conditions:
-                            active_conditions.append(cleaned_cond)
 
         question_drugs = idx.scan_text_drugs(question)
         extra_ids = [d["id"] for d in question_drugs if d["id"] not in seen_active_ids]
@@ -633,12 +625,11 @@ class DdinterDrugSafetyChecker:
             sb = set(order_sources.get(b_id) or ())
             return bool(sa) and sa == sb and len(sa) == 1
 
+        findings: List[Dict[str, Any]] = []
         warnings: List[SafetyWarningItem] = []
-        drug_references: List[Dict[str, Any]] = []
-        facts_lines: List[str] = []
         seen_keys: Set[Tuple[str, ...]] = set()
 
-        # 1. Allergy cross-reactivity warnings
+        # 1. Allergy cross-reactivity warnings (checked before pairwise DDIs, matching ddi_service)
         for did in candidate_ids:
             drug = idx.drugs_by_id.get(did)
             if not drug:
@@ -650,85 +641,26 @@ class DdinterDrugSafetyChecker:
                     continue
                 seen_keys.add(key)
                 dname = str(drug["name"])
-                summary = f"{dname} conflicts with documented allergy '{matched_allergy}'."
+                detail = f"{dname} conflicts with documented allergy '{matched_allergy}'."
+                pid = f"allergy:{did}"
+                findings.append(
+                    {
+                        "type": "allergy",
+                        "drug": dname,
+                        "severity": "Major",
+                        "detail": detail,
+                        "pair_id": pid,
+                    }
+                )
                 warnings.append(
                     SafetyWarningItem(
                         severity="major",
                         category="drug_allergy",
-                        summary=summary,
+                        summary=detail,
                         substances=(dname.lower(),),
-                        reference_ids=(f"ddi-allergy:{did}",),
+                        reference_ids=(f"ddi-reference:{pid}",),
                     )
                 )
-                drug_references.append(
-                    {
-                        "sourceId": f"ddi-allergy:{did}",
-                        "source": "DDInter 2.0 / OpenMRS Cross-Reactivity Pack",
-                        "resourceType": "KnowledgeReference",
-                        "resourceUuid": f"ddi-allergy-{did}",
-                        "title": f"Allergy Contraindication: {dname}",
-                        "text": summary,
-                        "provenance": dict(idx.provenance),
-                    }
-                )
-
-        # 1b. Drug-condition warnings for active diagnoses
-        if active_conditions:
-            for did in candidate_ids:
-                drug = idx.drugs_by_id.get(did)
-                if not drug:
-                    continue
-                dname = str(drug["name"])
-                for cond_label, sev, nid in idx.disease_interactions.get(did, ()):
-                    sev_norm = sev.strip().lower()
-                    if sev_norm not in _ACTIONABLE_SEVERITIES:
-                        continue
-                    cond_low = cond_label.strip().casefold()
-                    if len(cond_low) < 4:
-                        continue
-                    matched_active = next(
-                        (
-                            ac
-                            for ac in active_conditions
-                            if len(ac.strip()) >= 4
-                            and (ac.casefold() in cond_low or cond_low in ac.casefold())
-                        ),
-                        None,
-                    )
-                    if not matched_active:
-                        continue
-                    key = ("condition", did, cond_low)
-                    if key in seen_keys:
-                        continue
-                    seen_keys.add(key)
-                    note = idx.disease_notes.get(nid, "")
-                    summary = (
-                        f"{dname} + active condition '{matched_active}' ({sev_norm}): {note}"
-                        if note
-                        else f"{dname} has a {sev_norm} disease precaution with '{matched_active}'."
-                    )
-                    ref_id = f"ddi-condition:{did}:{nid}"
-                    warnings.append(
-                        SafetyWarningItem(
-                            severity=sev_norm,
-                            category="drug_condition",
-                            summary=summary[:500],
-                            substances=(dname.lower(),),
-                            reference_ids=(ref_id,),
-                        )
-                    )
-                    if len(drug_references) < 5:
-                        drug_references.append(
-                            {
-                                "sourceId": ref_id,
-                                "source": "DDInter 2.0 (via openmrs-ddi-knowledge-base)",
-                                "resourceType": "KnowledgeReference",
-                                "resourceUuid": ref_id.replace(":", "-"),
-                                "title": f"Condition Precaution: {dname} / {matched_active} ({sev_norm})",
-                                "text": summary[:500],
-                                "provenance": dict(idx.provenance),
-                            }
-                        )
 
         # 2. Pairwise DDIs across distinct orders and question-referenced drugs
         ddi_hits: List[Tuple[int, int, str, str, str, Tuple[str, str], str]] = []
@@ -748,68 +680,94 @@ class DdinterDrugSafetyChecker:
                     continue
                 sev, mech = hit
                 pair = tuple(sorted((a_id, b_id)))
-                key = ("ddi", pair[0], pair[1])
+                key = ("interaction", pair[0], pair[1])
                 if key in seen_keys:
                     continue
                 seen_keys.add(key)
-                name_a = str(drug_a["name"])
-                name_b = str(drug_b["name"])
-                subs = tuple(sorted((name_a.lower(), name_b.lower())))
+                label_a = str(drug_a["name"])
+                label_b = str(drug_b["name"])
+                pair_label = f"{label_a} + {label_b}"
+                subs = tuple(sorted((label_a.lower(), label_b.lower())))
                 is_delta = (a_id in extra_set) or (b_id in extra_set)
-                sev_norm = sev.strip().lower()
-                sev_rank = _SEVERITY_RANK.get(sev_norm, 9)
-                summary = (
-                    f"{subs[0].capitalize()} + {subs[1]} ({sev_norm} interaction): {mech}"
+                sev_rank = _SEVERITY_RANK.get(sev.strip().casefold(), 9)
+                detail = (
+                    f"{pair_label} ({sev} interaction): {mech}"
                     if mech
-                    else f"{subs[0].capitalize()} + {subs[1]} ({sev_norm} interaction)."
+                    else f"{pair_label} ({sev} interaction)."
                 )
                 ddi_hits.append(
                     (
                         0 if is_delta else 1,
                         sev_rank,
-                        f"{subs[0]}:{subs[1]}",
-                        sev_norm,
-                        summary,
+                        pair_label,
+                        sev,
+                        detail,
                         subs,
-                        f"ddi-reference:{pair[0]}:{pair[1]}",
+                        f"{pair[0]}:{pair[1]}",
+                        pair_label,
                     )
                 )
 
         ddi_hits.sort(key=lambda item: (item[0], item[1], item[2]))
-        for _delta, _rank, _key, sev_norm, summary, subs, ref_id in ddi_hits[:8]:
+        for _delta, _rank, _key, sev_raw, detail, subs, pid, pair_label in ddi_hits:
+            findings.append(
+                {
+                    "type": "interaction",
+                    "drug": pair_label,
+                    "severity": sev_raw,
+                    "detail": detail,
+                    "pair_id": pid,
+                }
+            )
             warnings.append(
                 SafetyWarningItem(
-                    severity=sev_norm,
+                    severity=sev_raw.strip().lower(),
                     category="drug_drug",
-                    summary=summary,
+                    summary=detail,
                     substances=subs,
-                    reference_ids=(ref_id,),
+                    reference_ids=(f"ddi-reference:{pid}",),
                 )
             )
-            if len(drug_references) < 5:
-                drug_references.append(
-                    {
-                        "sourceId": ref_id,
-                        "source": "DDInter 2.0 (via openmrs-ddi-knowledge-base)",
-                        "resourceType": "KnowledgeReference",
-                        "resourceUuid": ref_id.replace(":", "-"),
-                        "title": f"Interaction: {' + '.join(s.capitalize() for s in subs)} ({sev_norm})",
-                        "text": summary,
-                        "provenance": dict(idx.provenance),
-                    }
-                )
 
-        active_names = [str(idx.drugs_by_id[did]["name"]) for did in active_ids if did in idx.drugs_by_id]
-        if active_names or warnings:
+        active_names = [
+            str(idx.drugs_by_id[did]["name"]) for did in active_ids if did in idx.drugs_by_id
+        ]
+        facts_lines: List[str] = []
+        if active_names or findings:
             facts_lines.append("Medication safety context (DDInter 2.0 / RxNorm / CIEL):")
             if active_names:
                 facts_lines.append(f"- Resolved active ingredients: {', '.join(active_names)}")
             if extra_ids:
-                q_names = [str(idx.drugs_by_id[did]["name"]) for did in extra_ids if did in idx.drugs_by_id]
+                q_names = [
+                    str(idx.drugs_by_id[did]["name"]) for did in extra_ids if did in idx.drugs_by_id
+                ]
                 if q_names:
                     facts_lines.append(f"- Question-referenced drugs: {', '.join(q_names)}")
-            for w in warnings[:5]:
-                facts_lines.append(f"- {w.severity.capitalize()} {w.category}: {w.summary}")
+            for item in findings[:5]:
+                facts_lines.append(
+                    f"- {item.get('severity', 'Safety')} {item['type']}: {item['detail']}"
+                )
+
+        drug_references: List[Dict[str, Any]] = []
+        for item in findings[:3]:
+            pid = item["pair_id"]
+            drug_label = item["drug"]
+            title = f"{item['type'].capitalize()}: {drug_label} ({item.get('severity', 'Clinical alert')})"
+            line_body = f"Drug reference ({drug_label}): {item['detail']}"
+            drug_references.append(
+                {
+                    "sourceId": f"ddi-reference:{pid}",
+                    "source": "ddi-service",
+                    "resourceType": "drug_reference",
+                    "resourceUuid": f"ddi-reference-{pid}".replace(":", "-"),
+                    "group": "reference",
+                    "drug": drug_label,
+                    "title": title,
+                    "text": line_body,
+                    "metadata": {"group": "reference", "title": title},
+                    "provenance": dict(idx.provenance),
+                }
+            )
 
         issues: List[str] = []
         if mapped_active_order_count < active_order_count:

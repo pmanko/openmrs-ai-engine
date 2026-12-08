@@ -105,32 +105,39 @@ class CielTerminologyEnricher:
             item = dict(rec)
             meta_raw = item.get("metadata")
             if isinstance(meta_raw, Mapping) and meta_raw:
-                meta = dict(meta_raw)
-                cuuid = str(meta.get("concept_uuid") or "").strip().upper()
-                matched_row = (self._by_uuid or {}).get(cuuid)
-                if matched_row is None:
-                    for code in extract_record_codes(meta):
-                        matched_row = (self._by_code or {}).get(code.upper())
-                        if matched_row is not None:
-                            break
-                if matched_row is not None:
-                    if not meta.get("concept_name") and matched_row.get("preferred_name"):
-                        meta["concept_name"] = matched_row["preferred_name"]
-                    if not meta.get("concept_class") and matched_row.get("concept_class"):
-                        meta["concept_class"] = matched_row["concept_class"]
-                    if not meta.get("units") and matched_row.get("units"):
-                        meta["units"] = matched_row["units"]
-                    if not meta.get("description") and matched_row.get("description"):
-                        meta["description"] = matched_row["description"]
-                    if not meta.get("synonyms") and matched_row.get("synonyms"):
-                        meta["synonyms"] = matched_row["synonyms"]
-                    existing_codes = list(meta.get("mapping_codes") or [])
-                    for mc in matched_row.get("mapping_codes") or []:
-                        if mc not in existing_codes:
-                            existing_codes.append(mc)
-                    if existing_codes:
-                        meta["mapping_codes"] = existing_codes
-                item["metadata"] = meta
+                has_explicit_label = bool(
+                    meta_raw.get("concept_name")
+                    or meta_raw.get("drug_name")
+                    or meta_raw.get("program_name")
+                    or meta_raw.get("allergen_name")
+                )
+                if not has_explicit_label:
+                    meta = dict(meta_raw)
+                    cuuid = str(meta.get("concept_uuid") or "").strip().upper()
+                    matched_row = (self._by_uuid or {}).get(cuuid)
+                    if matched_row is None:
+                        for code in extract_record_codes(meta):
+                            matched_row = (self._by_code or {}).get(code.upper())
+                            if matched_row is not None:
+                                break
+                    if matched_row is not None:
+                        if not meta.get("concept_name") and matched_row.get("preferred_name"):
+                            meta["concept_name"] = matched_row["preferred_name"]
+                        if not meta.get("concept_class") and matched_row.get("concept_class"):
+                            meta["concept_class"] = matched_row["concept_class"]
+                        if not meta.get("units") and matched_row.get("units"):
+                            meta["units"] = matched_row["units"]
+                        if not meta.get("description") and matched_row.get("description"):
+                            meta["description"] = matched_row["description"]
+                        if not meta.get("synonyms") and matched_row.get("synonyms"):
+                            meta["synonyms"] = matched_row["synonyms"]
+                        existing_codes = list(meta.get("mapping_codes") or [])
+                        for mc in matched_row.get("mapping_codes") or []:
+                            if mc not in existing_codes:
+                                existing_codes.append(mc)
+                        if existing_codes:
+                            meta["mapping_codes"] = existing_codes
+                    item["metadata"] = meta
             out.append(item)
         return out
 
@@ -139,34 +146,41 @@ class CielTerminologyEnricher:
         base_block, included = build_terminology_context(augmented, max_entries=12)
         if not base_block:
             return None
+        if inp.token_counter(base_block) > inp.max_tokens:
+            fitted = ""
+            included = []
+            for k in (8, 5, 3, 1):
+                smaller, smaller_included = build_terminology_context(augmented, max_entries=k)
+                if smaller and inp.token_counter(smaller) <= inp.max_tokens:
+                    fitted = smaller
+                    included = list(smaller_included)
+                    break
+            if not fitted:
+                return None
+            base_block = fitted
+
         bridge_block = build_turn_terminology_hints(
             augmented,
             inp.question,
             already_included_concepts=included,
             max_entries=4,
         )
-        sections = [base_block]
         if bridge_block:
             candidate = "\n\n".join([base_block, bridge_block])
-            if inp.token_counter(candidate) <= inp.max_tokens:
-                sections.append(bridge_block)
+            if inp.token_counter(candidate) > inp.max_tokens:
+                bridge_block = ""
 
-        combined = "\n\n".join(sections)
-        if inp.token_counter(combined) > inp.max_tokens:
-            fitted = ""
-            for k in (8, 5, 3, 1):
-                smaller, _ = build_terminology_context(augmented, max_entries=k)
-                if smaller and inp.token_counter(smaller) <= inp.max_tokens:
-                    fitted = smaller
-                    break
-            if not fitted:
-                return None
-            combined = fitted
-
+        combined_tokens = inp.token_counter(
+            "\n\n".join([base_block, bridge_block]) if bridge_block else base_block
+        )
         return EnrichmentOutput(
             enricher_id=self.enricher_id,
-            heading="OpenMRS Concept Terminology Glossary",
-            prompt_block=combined,
-            token_count=inp.token_counter(combined),
+            heading="",
+            prompt_block=base_block,
+            token_count=combined_tokens,
             disclosure=self.disclosure,
+            metadata={
+                "turn_prompt_block": bridge_block,
+                "included_concepts": list(included),
+            },
         )

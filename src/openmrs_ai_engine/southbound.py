@@ -445,6 +445,7 @@ class SouthboundModelAdapter:
         response_format: Optional[Dict[str, Any]] = None,
         stream: bool = False,
         repeat_penalty: float | None = 1.15,
+        dry_multiplier: float | None = 0.0,
     ) -> Dict[str, Any]:
         payload: Dict[str, Any] = {
             "model": backend_model,
@@ -459,9 +460,11 @@ class SouthboundModelAdapter:
 
         prov = self.config.southbound_provider
         is_ollama = prov == "ollama" or str(backend_model).startswith("ollama/")
-        is_llamacpp = prov == "llamacpp"
-        if (is_llamacpp or is_ollama) and repeat_penalty is not None:
+        is_local_llamacpp = prov in {"llamacpp", "openai-compatible"} and not is_ollama
+        if (is_local_llamacpp or is_ollama) and repeat_penalty is not None:
             payload["repeat_penalty"] = repeat_penalty
+        if is_local_llamacpp and dry_multiplier is not None:
+            payload["dry_multiplier"] = dry_multiplier
 
         effort = (self.config.reasoning_effort or "none").strip().lower()
         if (prov == "openrouter" or is_ollama) and effort and effort not in {"auto", "default"}:
@@ -497,31 +500,7 @@ class SouthboundModelAdapter:
     async def count_chat_tokens(
         self, backend_model: str, messages: Sequence[Mapping[str, Any]]
     ) -> int:
-        """Count chat prompt tokens using ``llama-router`` /tokenize when local, else offline tokenizer."""
-        if self.config.southbound_provider == "llamacpp":
-            try:
-                async with self._async_client() as client:
-                    resp = await client.post(
-                        f"{self._base_root}/apply-template",
-                        headers=self._headers(),
-                        json={"messages": [dict(m) for m in messages]},
-                        timeout=5.0,
-                    )
-                    if resp.status_code == 200:
-                        prompt_text = resp.json().get("prompt")
-                        if isinstance(prompt_text, str):
-                            tok_resp = await client.post(
-                                f"{self._base_root}/tokenize",
-                                headers=self._headers(),
-                                json={"content": prompt_text, "model": backend_model},
-                                timeout=5.0,
-                            )
-                            if tok_resp.status_code == 200:
-                                tokens = tok_resp.json().get("tokens")
-                                if isinstance(tokens, list):
-                                    return len(tokens)
-            except Exception:
-                pass
+        """Count chat prompt tokens using the fast deterministic local tokenizer."""
         return count_chat_messages_tokens(
             messages, tokenizer_family=infer_tokenizer_family(backend_model)
         )
@@ -570,6 +549,8 @@ class SouthboundModelAdapter:
         temperature: float | None = 0.0,
         max_tokens: int | None = None,
         response_format: Optional[Dict[str, Any]] = None,
+        repeat_penalty: float | None = 1.15,
+        dry_multiplier: float | None = 0.0,
     ) -> str:
         payload = self.build_chat_payload(
             backend_model=backend_model,
@@ -578,6 +559,8 @@ class SouthboundModelAdapter:
             max_tokens=max_tokens,
             response_format=response_format,
             stream=False,
+            repeat_penalty=repeat_penalty,
+            dry_multiplier=dry_multiplier,
         )
         headers = self._headers()
         async with self._async_client() as client:
@@ -616,6 +599,8 @@ class SouthboundModelAdapter:
         temperature: float | None = 0.0,
         max_tokens: int | None = None,
         response_format: Optional[Dict[str, Any]] = None,
+        repeat_penalty: float | None = 1.15,
+        dry_multiplier: float | None = 0.0,
     ) -> AsyncIterator[Tuple[str, str]]:
         """Stream ``("reasoning" | "content", text_piece)`` tuples from an SSE endpoint."""
         active_payload = self.build_chat_payload(
@@ -625,6 +610,8 @@ class SouthboundModelAdapter:
             max_tokens=max_tokens,
             response_format=response_format,
             stream=True,
+            repeat_penalty=repeat_penalty,
+            dry_multiplier=dry_multiplier,
         )
         headers = self._headers()
         fallback_attempted = False
