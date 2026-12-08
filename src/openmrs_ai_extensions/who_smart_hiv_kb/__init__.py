@@ -250,23 +250,85 @@ class WhoSmartHivGuidelineEnricher:
         idx = self._get_index()
         if not idx.rows:
             return None
+        query = inp.question.strip()
         chart_codes, chart_terms = extract_chart_clinical_signals(inp.records)
-        query_parts = [inp.question.strip()] if inp.question.strip() else []
-        if chart_terms:
-            query_parts.append(" ".join(chart_terms[:6]))
-        hits = idx.search(" ".join(query_parts), k=3, codes=chart_codes)
-        if not hits:
+        kb_codes: Optional[Sequence[str]] = tuple(chart_codes) if chart_codes else None
+
+        rows = [dict(r) for r in idx.search(query, k=3, codes=kb_codes)]
+        prior_answer = next(
+            (
+                str(message.get("content") or "").strip()
+                for message in reversed(inp.conversation)
+                if str(message.get("role") or "").lower() == "assistant"
+                and str(message.get("content") or "").strip()
+            ),
+            "",
+        )
+        prior_answer = re.sub(r"(?<!\w)\[\d+\](?!\w)", "", prior_answer)
+        prior_answer = re.sub(r"[ \t]{2,}", " ", prior_answer).strip()
+        if prior_answer:
+            expanded_query = f"{query}\nPrior answer context: {prior_answer[:1200]}".strip()
+            expanded_rows = idx.search(expanded_query, k=3, codes=kb_codes)
+            merged: List[Dict[str, Any]] = []
+            seen_ids: set[str] = set()
+
+            def add_rows(candidates: Sequence[Mapping[str, Any]], limit: int) -> None:
+                for candidate in candidates:
+                    source_id = str(candidate.get("id") or "")
+                    if not source_id or source_id in seen_ids:
+                        continue
+                    seen_ids.add(source_id)
+                    merged.append(dict(candidate))
+                    if len(merged) >= limit:
+                        return
+
+            add_rows(rows[:2], 2)
+            add_rows(expanded_rows, min(3, len(merged) + 1))
+            add_rows(rows[2:], 3)
+            rows = merged[:3]
+
+        if chart_terms or chart_codes:
+            chart_query = " ".join(chart_terms[:8]).strip() or query
+            chart_rows = idx.search(chart_query, k=3, codes=kb_codes)
+            chart_ids = {str(r.get("id") or "") for r in chart_rows if r.get("id")}
+            for existing in rows:
+                if str(existing.get("id") or "") in chart_ids:
+                    existing["chart_kb_match"] = True
+            combined: List[Dict[str, Any]] = []
+            seen_combined: set[str] = set()
+
+            def append_rows(
+                candidates: Sequence[Mapping[str, Any]], limit: int, mark_chart: bool
+            ) -> None:
+                for candidate in candidates:
+                    cid = str(candidate.get("id") or "")
+                    if not cid or cid in seen_combined:
+                        continue
+                    seen_combined.add(cid)
+                    item = dict(candidate)
+                    if mark_chart or cid in chart_ids:
+                        item["chart_kb_match"] = True
+                    combined.append(item)
+                    if len(combined) >= limit:
+                        return
+
+            append_rows(rows[:2], 2, False)
+            append_rows(chart_rows, min(4, len(combined) + 2), True)
+            append_rows(rows[2:], 4, False)
+            append_rows(chart_rows, 4, True)
+            rows = combined[:4]
+
+        if not rows:
             return None
 
         selected_hits: List[Dict[str, Any]] = []
         lines: List[str] = []
-        for hit in hits:
+        for hit in rows:
             candidate_line = f"- {hit['title']} ({hit['source']}): {hit['text']}"
             candidate_block = "\n".join([*lines, candidate_line])
             if inp.token_counter(candidate_block) > inp.max_tokens:
                 if lines:
                     break
-                # First hit alone exceeds max_tokens: try word-trimmed snippet before skipping
                 words = hit["text"].split()
                 fitted_line = ""
                 for keep in range(len(words) - 1, 3, -4):
@@ -286,31 +348,51 @@ class WhoSmartHivGuidelineEnricher:
             return None
 
         block = "\n".join(lines)
-        refs = tuple(
-            {
-                "sourceId": f"who-kb:{h['id']}",
-                "source": h["source"],
-                "resourceType": "KnowledgeReference",
-                "resourceUuid": f"who-kb-{h['id']}",
-                "title": h["title"],
-                "text": h["text"],
-                "url": h["url"],
-                "provenance": {
-                    "source": h["source"],
-                    "version": h["version"],
-                    "section": h.get("section", ""),
+        refs = []
+        for h in selected_hits:
+            prov_src = str(h.get("source") or "").strip()
+            formatted_text = f"{h['title']}: {h['text']}"
+            if prov_src:
+                formatted_text += f" (source: {prov_src})"
+            refs.append(
+                {
+                    "sourceId": f"knowledge-base:{h['id']}",
+                    "source": "knowledge-base",
+                    "resourceType": "KnowledgeReference",
+                    "resourceUuid": h["id"],
+                    "title": h["title"],
+                    "text": formatted_text,
                     "url": h["url"],
-                    "license": h["license"],
-                },
-            }
-            for h in selected_hits
-        )
+                    "metadata": {
+                        "title": h["title"],
+                        "group": "reference",
+                        "authority": h.get("source"),
+                        "section": h.get("section"),
+                        "strength": h.get("strength"),
+                        "url": h.get("url"),
+                        "version": h.get("version"),
+                        "license": h.get("license"),
+                        "chart_kb_match": bool(h.get("chart_kb_match")),
+                    },
+                    "provenance": {
+                        "authority": h["source"],
+                        "version": h["version"],
+                        "section": h.get("section", ""),
+                        "strength": h.get("strength", ""),
+                        "url": h["url"],
+                        "license": h["license"],
+                    },
+                }
+            )
         return EnrichmentOutput(
             enricher_id=self.enricher_id,
             heading="WHO Clinical Guideline Context",
             prompt_block=block,
             token_count=inp.token_counter(block),
             disclosure=self.disclosure,
-            new_references=refs,
-            metadata={"matched_ids": [h["id"] for h in selected_hits]},
+            new_references=tuple(refs),
+            metadata={
+                "matched_ids": [h["id"] for h in selected_hits],
+                "inject_as_records_only": True,
+            },
         )

@@ -26,6 +26,16 @@ from .southbound import (
 
 SUPPORTED, UNCHECKED = "supported", "unchecked"
 _TRAILING_REF_RE = re.compile(r"\s*(\[\d+\])+$")
+FALLBACK_ANSWER = "I could not produce a complete answer for this turn. Please try again."
+
+
+def _is_substantive_answer(text: str) -> bool:
+    stripped = str(text or "").strip()
+    if not stripped:
+        return False
+    if "could not produce a complete answer" in stripped.lower():
+        return False
+    return any(ch.isalnum() for ch in stripped)
 
 
 def chart_answer_response_format() -> Dict[str, Any]:
@@ -266,7 +276,12 @@ def _parse_indepth_claims(raw_text: str) -> Tuple[str, Optional[List[str]]]:
 def _format_answer_validation(
     gate_result: Optional[Mapping[str, Any]], block_issues: Sequence[Mapping[str, Any]]
 ) -> Dict[str, Any]:
-    issues = list((gate_result or {}).get("issues") or []) + list(block_issues or [])
+    gate_checks = [
+        c
+        for c in ((gate_result or {}).get("checks") or [])
+        if str(c.get("status") or "") == "fail"
+    ]
+    issues = list((gate_result or {}).get("issues") or []) + gate_checks + list(block_issues or [])
     failing = [i for i in issues if str(i.get("severity") or i.get("status") or "") in {"block", "fail"}]
     if failing:
         reason = str(failing[0].get("reason") or "Deterministic temporal or table check failed.")
@@ -297,6 +312,12 @@ async def execute_clinical_turn(
 ) -> AsyncIterator[Tuple[str, Dict[str, Any]]]:
     """Execute one clinical turn and yield OpenMRS ChartSearchAI Named-SSE ``(event, payload)`` pairs."""
     has_mocked_complete = "complete" in vars(southbound)
+    effective_temp = temperature if temperature is not None else 0.0
+    effective_max_tokens = (
+        min(max_tokens, plan.reserved_output_tokens)
+        if max_tokens is not None
+        else plan.reserved_output_tokens
+    )
     raw_answer_chunks: List[str] = []
     streamed_answer_text = False
 
@@ -304,8 +325,8 @@ async def execute_clinical_turn(
         kwargs: Dict[str, Any] = {
             "backend_model": plan.resolved_backend_model,
             "messages": assembled.messages,
-            "temperature": temperature if temperature is not None else 0.0,
-            "max_tokens": max_tokens,
+            "temperature": effective_temp,
+            "max_tokens": effective_max_tokens,
         }
         if not has_mocked_complete:
             kwargs["response_format"] = chart_answer_response_format()
@@ -316,8 +337,8 @@ async def execute_clinical_turn(
         async for kind, piece in southbound.stream_chunks(
             backend_model=plan.resolved_backend_model,
             messages=assembled.messages,
-            temperature=temperature if temperature is not None else 0.0,
-            max_tokens=max_tokens,
+            temperature=effective_temp,
+            max_tokens=effective_max_tokens,
             response_format=chart_answer_response_format(),
         ):
             if kind == "reasoning":
@@ -336,6 +357,47 @@ async def execute_clinical_turn(
         answer_text, raw_citations, blocks
     )
 
+    extra_validation_issues: List[Dict[str, Any]] = []
+    if not _is_substantive_answer(answer_text):
+        retry_kwargs: Dict[str, Any] = {
+            "backend_model": plan.resolved_backend_model,
+            "messages": assembled.messages,
+            "temperature": max(effective_temp, 0.4),
+            "max_tokens": effective_max_tokens,
+        }
+        if not has_mocked_complete:
+            retry_kwargs["response_format"] = chart_answer_response_format()
+        try:
+            retry_raw = await southbound.complete(**retry_kwargs)
+        except Exception:
+            retry_raw = ""
+        r_ans, r_cit, r_blk = _parse_or_wrap_envelope(retry_raw)
+        r_blk, r_blk_issues = normalize_product_blocks(r_blk)
+        r_ans, r_cit, r_cit_issues = enforce_product_citation_contract(r_ans, r_cit, r_blk)
+        if _is_substantive_answer(r_ans):
+            answer_text, citations, blocks = r_ans, r_cit, r_blk
+            block_issues, citation_issues = r_blk_issues, r_cit_issues
+            streamed_answer_text = False
+            extra_validation_issues.append(
+                {
+                    "severity": "warn",
+                    "source": "substance_retry",
+                    "reason": "The first draft was not a usable answer and was written again.",
+                }
+            )
+        else:
+            answer_text = FALLBACK_ANSWER
+            citations = []
+            blocks = []
+            streamed_answer_text = False
+            extra_validation_issues.append(
+                {
+                    "severity": "fail",
+                    "source": "substance_gate",
+                    "reason": "Model did not produce a substantive clinical answer.",
+                }
+            )
+
     gate_mode = "enforce" if plan.temporal_check != "off" else "off"
     gate_result: Optional[Dict[str, Any]] = None
     if assembled.temporal_facts:
@@ -346,20 +408,6 @@ async def execute_clinical_turn(
         gate_result = temporal.run_temporal_gate(
             assembled.question, gate_text, citations, assembled.temporal_facts, gate_mode
         )
-        if gate_mode == "enforce" and not gate_result.get("passed", True):
-            note = next(
-                (
-                    c.get("reason")
-                    for c in (gate_result.get("checks") or [])
-                    if c.get("status") == "fail" and c.get("reason")
-                ),
-                "A deterministic temporal check flagged a claim in this answer.",
-            )
-            note_text = f"[Temporal verification note: {note}]"
-            if streamed_answer_text:
-                delta_suffix = f"\n\n{note_text}" if answer_text else note_text
-                yield ("answer_delta", {"delta": delta_suffix})
-            answer_text = f"{answer_text}\n\n{note_text}".strip()
 
     if not streamed_answer_text and answer_text:
         yield ("answer_delta", {"delta": answer_text})
@@ -372,7 +420,7 @@ async def execute_clinical_turn(
         grounding_status="checking" if plan.review_pass else "verified",
     )
     answer_validation = _format_answer_validation(
-        gate_result, [*block_issues, *citation_issues]
+        gate_result, [*block_issues, *citation_issues, *extra_validation_issues]
     )
 
     envelope: Dict[str, Any] = {
@@ -490,23 +538,13 @@ async def execute_clinical_turn(
             if not indepth_answer and parsed_claims is None:
                 indepth_answer = answer_text
             if assembled.temporal_facts and indepth_answer:
-                indepth_gate = temporal.run_temporal_gate(
+                temporal.run_temporal_gate(
                     assembled.question,
                     indepth_answer,
                     citation_indices([], indepth_answer),
                     assembled.temporal_facts,
                     gate_mode,
                 )
-                if gate_mode == "enforce" and not indepth_gate.get("passed", True):
-                    note = next(
-                        (
-                            c.get("reason")
-                            for c in (indepth_gate.get("checks") or [])
-                            if c.get("status") == "fail" and c.get("reason")
-                        ),
-                        "A deterministic temporal check flagged a claim in this in-depth summary.",
-                    )
-                    indepth_answer = f"{indepth_answer}\n\n[Temporal verification note: {note}]".strip()
             indepth_obj: Dict[str, Any] = {"status": "done", "answer": indepth_answer}
             if parsed_claims is not None:
                 indepth_obj["claims"] = parsed_claims
