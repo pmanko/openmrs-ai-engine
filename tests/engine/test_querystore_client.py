@@ -71,7 +71,8 @@ def test_fetch_patient_ledger_paginates_and_revalidates_304() -> None:
 
     # Second fetch sends If-None-Match and reuses cached ledger on HTTP 304
     second = asyncio.run(cache.get_or_fetch("p-1", client))
-    assert second is first
+    assert second == first
+    assert len(calls) == 3
     assert calls[-1][1] == '"snap-1"'
 
 
