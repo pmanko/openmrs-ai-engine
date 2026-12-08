@@ -18,8 +18,8 @@ dependencies = [
   "httpx>=0.27.0,<1.0.0",
   "pydantic>=2.0.0,<3.0.0",
   "pyyaml>=6.0,<7.0",
-  "med-agent-core @ git+https://github.com/pmanko/med-agent-hub.git@2cbaac661c5215a352733f610d936b3a611770e3#subdirectory=packages/med-agent-core",
-  "med-agent-runtime @ git+https://github.com/pmanko/med-agent-hub.git@2cbaac661c5215a352733f610d936b3a611770e3#subdirectory=packages/med-agent-runtime",
+  "med-agent-core @ git+https://github.com/pmanko/med-agent-hub.git@1243ee8aefcbd83b87e9ad106e069e3f97941ff5#subdirectory=packages/med-agent-core",
+  "med-agent-runtime @ git+https://github.com/pmanko/med-agent-hub.git@1243ee8aefcbd83b87e9ad106e069e3f97941ff5#subdirectory=packages/med-agent-runtime",
 ]
 
 [project.optional-dependencies]
