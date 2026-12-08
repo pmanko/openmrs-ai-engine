@@ -17,13 +17,132 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Verify pure-stdlib openmrs_ai_core import (python -S boundary gate)
-        run: |
-          PYTHONPATH=src python -S -c "import sys, openmrs_ai_core; assert 'site' not in sys.modules and 'openmrs_ai_extensions' not in sys.modules and 'openmrs_ai_engine' not in sys.modules; print(openmrs_ai_core.__version__)"
       - name: Install package + test dependencies
         run: pip install -e ".[dev]"
+      - name: Verify pure-stdlib openmrs_ai_core + med_agent_core import (python -S)
+        run: |
+          MED_CORE_DIR="$(python -c 'import importlib.util, pathlib; print(pathlib.Path(importlib.util.find_spec("med_agent_core").origin).resolve().parent)')"
+          TMP_MODS="$(mktemp -d)"
+          ln -s "${MED_CORE_DIR}" "${TMP_MODS}/med_agent_core"
+          PYTHONPATH="src:${TMP_MODS}" python -S -c "import sys, openmrs_ai_core; assert 'site' not in sys.modules and 'med_agent_runtime' not in sys.modules and 'openmrs_ai_extensions' not in sys.modules and 'openmrs_ai_engine' not in sys.modules; print(openmrs_ai_core.__version__)"
+          rm -rf "${TMP_MODS}"
       - name: Verify default runtime never imports openmrs_ai_extensions
         run: |
           python -c "import sys; from openmrs_ai_engine.app import create_app; create_app(); assert 'openmrs_ai_extensions' not in sys.modules"
       - name: Run unit, hexagonal boundary, extensions, and wire-contract suites
         run: pytest -q
+
+  docker-build-arch:
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build multi-stage engine image
+        run: |
+          docker build --build-arg OPENMRS_AI_BUILD_REVISION="${GITHUB_SHA}" -t engine-ci-candidate .
+      - name: Verify container /health and lazy extensions
+        run: |
+          docker run -d --name engine-smoke -p 8080:8080 engine-ci-candidate
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:8080/health >/dev/null 2>&1; then
+              echo "healthy after ${i}s"
+              docker rm -f engine-smoke >/dev/null
+              docker run --rm -e OPENMRS_AI_ENABLED_ENRICHERS=terminology_kb,who_smart_hiv_kb,drug_safety_packs engine-ci-candidate python -c "from openmrs_ai_engine.app import create_app; a = create_app(); assert len(a.state.enabled_enrichers) == 2 and a.state.safety_checker is not None"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "image never served /health:" >&2
+          docker logs engine-smoke >&2
+          docker rm -f engine-smoke >/dev/null
+          exit 1
+      - name: Export tested image on main push
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: docker save --output /tmp/engine-ci-candidate-${{ matrix.arch }}.tar engine-ci-candidate
+      - name: Upload tested image artifact
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: engine-ci-candidate-${{ matrix.arch }}-${{ github.sha }}
+          path: /tmp/engine-ci-candidate-${{ matrix.arch }}.tar
+          retention-days: 1
+          if-no-files-found: error
+
+  docker-build:
+    if: always()
+    needs: [docker-build-arch]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify all architecture builds succeeded
+        run: test "${{ needs.docker-build-arch.result }}" = "success"
+
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [unit-and-boundaries, docker-build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      published-image: ${{ steps.publish.outputs.image }}
+    steps:
+      - name: Download tested amd64 image
+        uses: actions/download-artifact@v4
+        with:
+          name: engine-ci-candidate-amd64-${{ github.sha }}
+          path: /tmp
+      - name: Download tested arm64 image
+        uses: actions/download-artifact@v4
+        with:
+          name: engine-ci-candidate-arm64-${{ github.sha }}
+          path: /tmp
+      - name: Load and verify tested images
+        env:
+          IMAGE_NAME: ghcr.io/${{ github.repository }}
+        run: |
+          for arch in amd64 arm64; do
+            docker load --input "/tmp/engine-ci-candidate-${arch}.tar"
+            revision="$(docker image inspect --format \
+              '{{index .Config.Labels "org.opencontainers.image.revision"}}' \
+              engine-ci-candidate)"
+            test "${revision}" = "${GITHUB_SHA}"
+            docker tag engine-ci-candidate "${IMAGE_NAME}:${GITHUB_SHA}-${arch}"
+            docker rmi engine-ci-candidate
+          done
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish multi-arch GHCR manifest
+        id: publish
+        env:
+          IMAGE_NAME: ghcr.io/${{ github.repository }}
+        run: |
+          docker push "${IMAGE_NAME}:${GITHUB_SHA}-amd64"
+          docker push "${IMAGE_NAME}:${GITHUB_SHA}-arm64"
+          docker buildx imagetools create \
+            -t "${IMAGE_NAME}:${GITHUB_SHA}" \
+            -t "${IMAGE_NAME}:latest" \
+            "${IMAGE_NAME}:${GITHUB_SHA}-amd64" \
+            "${IMAGE_NAME}:${GITHUB_SHA}-arm64"
+
+          digest="$(docker buildx imagetools inspect \
+            "${IMAGE_NAME}:${GITHUB_SHA}" --format '{{.Manifest.Digest}}')"
+          case "${digest}" in
+            sha256:????????????????????????????????????????????????????????????????) ;;
+            *) echo "Could not resolve published manifest digest: ${digest}" >&2; exit 1 ;;
+          esac
+
+          immutable_image="${IMAGE_NAME}@${digest}"
+          echo "image=${immutable_image}" >> "${GITHUB_OUTPUT}"
+          echo "### Published tested multi-arch openmrs-ai-engine image" >> "${GITHUB_STEP_SUMMARY}"
+          echo "\`${immutable_image}\`" >> "${GITHUB_STEP_SUMMARY}"

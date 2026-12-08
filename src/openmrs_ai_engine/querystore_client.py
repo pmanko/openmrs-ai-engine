@@ -7,8 +7,12 @@ from typing import Any, Dict, List, Mapping, Optional
 
 import httpx
 
+from med_agent_core.ports import (
+    InconsistentSnapshotError as _CoreInconsistentSnapshotError,
+)
 
-class InconsistentSnapshotError(ValueError):
+
+class InconsistentSnapshotError(_CoreInconsistentSnapshotError):
     """A chart mutated mid-pagination: pages within one acquisition disagreed on snapshot id."""
 
 

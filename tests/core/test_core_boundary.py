@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import importlib.util
 from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 
 from openmrs_ai_core import (
     ContextEnricher,
@@ -20,20 +22,28 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_python_dash_s_core_import_has_zero_site_or_extension_deps() -> None:
-    cmd = [
-        sys.executable,
-        "-S",
-        "-c",
-        (
-            "import sys; sys.path.insert(0, 'src'); "
-            "import openmrs_ai_core; "
-            "assert 'site' not in sys.modules; "
-            "assert 'openmrs_ai_engine' not in sys.modules; "
-            "assert 'openmrs_ai_extensions' not in sys.modules; "
-            "print(openmrs_ai_core.__version__)"
-        ),
-    ]
-    proc = subprocess.run(cmd, cwd=str(REPO_ROOT), capture_output=True, text=True, check=False)
+    spec = importlib.util.find_spec("med_agent_core")
+    assert spec is not None and spec.origin is not None
+    med_core_dir = Path(spec.origin).resolve().parent
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        staged_link = Path(tmpdir) / "med_agent_core"
+        staged_link.symlink_to(med_core_dir, target_is_directory=True)
+        cmd = [
+            sys.executable,
+            "-S",
+            "-c",
+            (
+                f"import sys; sys.path.insert(0, 'src'); sys.path.insert(1, {tmpdir!r}); "
+                "import openmrs_ai_core; "
+                "assert 'site' not in sys.modules; "
+                "assert 'med_agent_runtime' not in sys.modules; "
+                "assert 'openmrs_ai_engine' not in sys.modules; "
+                "assert 'openmrs_ai_extensions' not in sys.modules; "
+                "print(openmrs_ai_core.__version__)"
+            ),
+        ]
+        proc = subprocess.run(cmd, cwd=str(REPO_ROOT), capture_output=True, text=True, check=False)
     assert proc.returncode == 0, f"stdout={proc.stdout}\nstderr={proc.stderr}"
     assert proc.stdout.strip() == "0.1.0"
 

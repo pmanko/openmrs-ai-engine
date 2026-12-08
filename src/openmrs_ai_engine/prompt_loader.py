@@ -4,24 +4,19 @@ from __future__ import annotations
 
 from pathlib import Path
 
-_DIR = Path(__file__).resolve().parent / "prompts"
+from med_agent_runtime.prompt_loader import (
+    load_prompt as _load_prompt,
+    prompt_names as _prompt_names,
+)
+
+PROMPTS_DIR = Path(__file__).resolve().parent / "prompts"
 
 
 def prompt_names() -> list[str]:
     """Return available prompt stems under ``openmrs_ai_engine/prompts``."""
-    try:
-        return sorted(p.stem for p in _DIR.glob("*.txt") if p.is_file())
-    except FileNotFoundError:
-        return []
+    return _prompt_names(prompts_dir=PROMPTS_DIR)
 
 
 def load_prompt(name: str) -> str:
     """Return the text of prompt ``name`` from ``prompts/<name>.txt`` with trailing newline stripped."""
-    path = _DIR / f"{name}.txt"
-    try:
-        return path.read_text(encoding="utf-8").rstrip("\n")
-    except FileNotFoundError as exc:
-        raise FileNotFoundError(
-            f"prompt {name!r} not found at {path} — every configured execution mode "
-            f"must reference an existing file under {_DIR}"
-        ) from exc
+    return _load_prompt(name, prompts_dir=PROMPTS_DIR)
