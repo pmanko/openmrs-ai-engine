@@ -250,7 +250,9 @@ def test_non_destructive_temporal_gate_and_substance_retry() -> None:
         ]
         done = next(payload for name, payload in events if name == "answer_done")
         assert "[Temporal verification note:" not in done["answer"]
-        assert done["answerValidation"]["status"] == "needs_review"
+        assert done["temporalGate"]["status"] == "warn"
+        assert done["answerValidation"]["status"] == "checked"
+        assert any(i.get("status") == "warn" for i in done["answerValidation"]["issues"])
 
         # 2. Substance gate retries empty draft once, or fails closed if still empty
         calls: list[float] = []
