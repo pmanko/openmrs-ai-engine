@@ -54,7 +54,7 @@ jobs:
             if curl -fsS http://localhost:8080/health >/dev/null 2>&1; then
               echo "healthy after ${i}s"
               docker rm -f engine-smoke >/dev/null
-              docker run --rm -e OPENMRS_AI_ENABLED_ENRICHERS=terminology_kb,who_smart_hiv_kb,drug_safety_packs engine-ci-candidate python -c "from openmrs_ai_engine.app import create_app; a = create_app(); assert len(a.state.enabled_enrichers) == 2 and a.state.safety_checker is not None"
+              docker run --rm --entrypoint python -e OPENMRS_AI_ENABLED_ENRICHERS=terminology_kb,who_smart_hiv_kb,drug_safety_packs engine-ci-candidate -c "from openmrs_ai_engine.app import create_app; a = create_app(); assert len(a.state.enabled_enrichers) == 2 and a.state.safety_checker is not None"
               exit 0
             fi
             sleep 1
