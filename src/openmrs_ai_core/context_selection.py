@@ -122,11 +122,6 @@ def is_mandatory_record(rec: Mapping[str, Any]) -> bool:
     normalized_type = re.sub(r"[^a-z]", "", rtype.lower())
     if normalized_type in {"allergyintolerance", "allergy"}:
         return True
-    if normalized_type == "drugorder":
-        status = str(meta.get("action") or meta.get("status") or "").strip().upper()
-        if status and status not in {"DISCONTINUE", "DC", "STOP", "CANCELLED", "VOIDED"}:
-            if not meta.get("date_stopped"):
-                return True
     body = _DATE_PREFIX.sub("", str(rec.get("text") or "")).lstrip().lower()
     return body.startswith("allergy:")
 

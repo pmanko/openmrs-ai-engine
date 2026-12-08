@@ -105,32 +105,39 @@ class CielTerminologyEnricher:
             item = dict(rec)
             meta_raw = item.get("metadata")
             if isinstance(meta_raw, Mapping) and meta_raw:
-                meta = dict(meta_raw)
-                cuuid = str(meta.get("concept_uuid") or "").strip().upper()
-                matched_row = (self._by_uuid or {}).get(cuuid)
-                if matched_row is None:
-                    for code in extract_record_codes(meta):
-                        matched_row = (self._by_code or {}).get(code.upper())
-                        if matched_row is not None:
-                            break
-                if matched_row is not None:
-                    if not meta.get("concept_name") and matched_row.get("preferred_name"):
-                        meta["concept_name"] = matched_row["preferred_name"]
-                    if not meta.get("concept_class") and matched_row.get("concept_class"):
-                        meta["concept_class"] = matched_row["concept_class"]
-                    if not meta.get("units") and matched_row.get("units"):
-                        meta["units"] = matched_row["units"]
-                    if not meta.get("description") and matched_row.get("description"):
-                        meta["description"] = matched_row["description"]
-                    if not meta.get("synonyms") and matched_row.get("synonyms"):
-                        meta["synonyms"] = matched_row["synonyms"]
-                    existing_codes = list(meta.get("mapping_codes") or [])
-                    for mc in matched_row.get("mapping_codes") or []:
-                        if mc not in existing_codes:
-                            existing_codes.append(mc)
-                    if existing_codes:
-                        meta["mapping_codes"] = existing_codes
-                item["metadata"] = meta
+                has_explicit_label = bool(
+                    meta_raw.get("concept_name")
+                    or meta_raw.get("drug_name")
+                    or meta_raw.get("program_name")
+                    or meta_raw.get("allergen_name")
+                )
+                if not has_explicit_label:
+                    meta = dict(meta_raw)
+                    cuuid = str(meta.get("concept_uuid") or "").strip().upper()
+                    matched_row = (self._by_uuid or {}).get(cuuid)
+                    if matched_row is None:
+                        for code in extract_record_codes(meta):
+                            matched_row = (self._by_code or {}).get(code.upper())
+                            if matched_row is not None:
+                                break
+                    if matched_row is not None:
+                        if not meta.get("concept_name") and matched_row.get("preferred_name"):
+                            meta["concept_name"] = matched_row["preferred_name"]
+                        if not meta.get("concept_class") and matched_row.get("concept_class"):
+                            meta["concept_class"] = matched_row["concept_class"]
+                        if not meta.get("units") and matched_row.get("units"):
+                            meta["units"] = matched_row["units"]
+                        if not meta.get("description") and matched_row.get("description"):
+                            meta["description"] = matched_row["description"]
+                        if not meta.get("synonyms") and matched_row.get("synonyms"):
+                            meta["synonyms"] = matched_row["synonyms"]
+                        existing_codes = list(meta.get("mapping_codes") or [])
+                        for mc in matched_row.get("mapping_codes") or []:
+                            if mc not in existing_codes:
+                                existing_codes.append(mc)
+                        if existing_codes:
+                            meta["mapping_codes"] = existing_codes
+                    item["metadata"] = meta
             out.append(item)
         return out
 

@@ -122,7 +122,8 @@ def _render_extra_references(
                 body = snippet or title
             if url and url not in body and str(item.get("source") or "") != "knowledge-base":
                 body += f" ({url})"
-            line_body = f"KnowledgeReference: {body}"
+            source_label = str(item.get("source") or default_source or "knowledge-base").strip()
+            line_body = f"KnowledgeReference (source: {source_label}): {body}"
             if not body or line_body in seen_texts:
                 continue
             seen_texts.add(line_body)
@@ -340,20 +341,20 @@ async def assemble_turn_context(
             querystore, patient_uuid, question, patient_records, ledger_cache
         )
 
-    effective_ref_date = (
-        str(
-            ctx.get("referenceDate") or ctx.get("reference_date") or config.reference_date or ""
-        ).strip()
-    )
+    configured_anchor = str(
+        ctx.get("referenceDate") or ctx.get("reference_date") or config.reference_date or ""
+    ).strip()
+    effective_ref_date = configured_anchor
     if not effective_ref_date and chart_text:
         effective_ref_date = (
             temporal.resolve_anchor("latest_record", chart_text, timezone_name=config.timezone)
             or ""
         )
 
+    temporal_anchor_mode = configured_anchor or "latest_record"
     temporal_facts = (
         temporal.build_temporal_facts(
-            chart_text, effective_ref_date or None, anchor_mode="latest_record"
+            chart_text, effective_ref_date or None, anchor_mode=temporal_anchor_mode
         )
         if chart_text
         else {}
@@ -550,7 +551,9 @@ async def assemble_turn_context(
                 trimmed_chart, trimmed_mappings = render_chart(selected_records)
                 trimmed_temporal = (
                     temporal.build_temporal_facts(
-                        trimmed_chart, effective_ref_date or None, anchor_mode="latest_record"
+                        trimmed_chart,
+                        effective_ref_date or None,
+                        anchor_mode=temporal_anchor_mode,
                     )
                     if trimmed_chart
                     else {}

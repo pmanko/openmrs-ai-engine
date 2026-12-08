@@ -163,7 +163,7 @@ def test_kv_prefix_invariance_and_turn_supplement_placement() -> None:
     idx_instr = sys1.find(load_prompt("synthesis-answer").strip()[:80])
     assert 0 <= idx_temp < idx_term < idx_chart < idx_instr
     sys_prefix_only = sys1[:idx_instr]
-    assert "KnowledgeReference:" not in sys_prefix_only
+    assert "KnowledgeReference" not in sys_prefix_only
     assert "Drug reference" not in sys_prefix_only
     assert "Medication safety context" not in sys_prefix_only
 

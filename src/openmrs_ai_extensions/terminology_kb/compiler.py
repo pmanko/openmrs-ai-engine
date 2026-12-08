@@ -318,8 +318,6 @@ def _collect_glossary_candidates(records: Sequence[Any]) -> list[dict[str, Any]]
                 "_key": dedup_key,
                 "concept": label,
             }
-            if fallback_uuid:
-                entry["concept_uuid"] = fallback_uuid
             if concept_class:
                 entry["class"] = concept_class
             elif norm_type == "program":
